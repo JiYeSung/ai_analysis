@@ -9,7 +9,7 @@ import os
 # --- env 로드 (최대한 이른 시점) ---
 load_dotenv(override=True)
 if not os.getenv("OPENAI_API_KEY"):
-    print("[WARN] OPENAI_API_KEY가 설정되지 않았습니다. .env를 확인하세요.")
+    print("[WARN] OPENAI_API_KEY가 설정되지 않았습니다. .env를 확인하세요..")
 
 # --- 라우터 임포트 ---
 from router.ai_analytics.ai_analytics import router as business_strategy_router
