@@ -1,0 +1,35 @@
+아웃룩 메일 내용 없어지는 경우 
+1. 서식있는 텍스트로 보냈는지 확인
+                    ![아웃룩_메일_내용_없어지는_경우(1)](https://chatdocai.kctc.co.kr/document/img/아웃룩_메일_내용_없어지는_경우/page_001_img_001.png)
+
+2. Outlook 옵션 확인
+A. 상단 [파일] ▷ 하단 [옵션] ▷ Outlook 옵션 [메일] 탭 ▷ 메시지 형식 부분 ▶
+
+B. 「서식 있는 텍스트 메시지를 인터넷상으로 받는 사람에게 보내는 경우」에서 [HTML 형식으로 전환]으로 선택이 되어 있는지 확인합니다.
+
+                    ![아웃룩_메일_내용_없어지는_경우(2)](https://chatdocai.kctc.co.kr/document/img/아웃룩_메일_내용_없어지는_경우/page_002_img_001.png)
+
+
+3. STEP05 → Outlook TNEF 비활성화(레지스트리 수정)
+A. [윈도우키 + R] ▷ 실행 명령어 Regedit 입력
+                    ![아웃룩_메일_내용_없어지는_경우(3)](https://chatdocai.kctc.co.kr/document/img/아웃룩_메일_내용_없어지는_경우/page_003_img_001.png)
+
+
+B. 해당 경로로 이동
+                    ![아웃룩_메일_내용_없어지는_경우(4)](https://chatdocai.kctc.co.kr/document/img/아웃룩_메일_내용_없어지는_경우/page_003_img_002.png)
+
+
+
+C. 마우스 우클릭 ▷ 새로 만들기 ▷ DWORD(32비트) 값 클릭 생성
+                     ![아웃룩_메일_내용_없어지는_경우(5)](https://chatdocai.kctc.co.kr/document/img/아웃룩_메일_내용_없어지는_경우/page_004_img_001.png)
+
+
+D. DisableTNEF 이름 저장 ▷ 더블 클릭[편집] ▷ 값 데이터 16진수 [ 1 ]로 수정 후 확인
+                    ![아웃룩_메일_내용_없어지는_경우(6)](https://chatdocai.kctc.co.kr/document/img/아웃룩_메일_내용_없어지는_경우/page_004_img_002.png)
+
+
+E. 윈도우 재 시작
+ 
+ 
+ 
+ 

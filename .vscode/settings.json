@@ -1,0 +1,30 @@
+{
+    "python.defaultInterpreterPath": "C:\\Users\\qorkr\\anaconda3\\envs\\agent_ai\\python.exe",
+    "python.analysis.autoImportCompletions": true,
+    "python.analysis.typeCheckingMode": "basic",
+    "python.analysis.autoSearchPaths": true,
+    "python.analysis.extraPaths": [
+        "./",
+        "./router",
+        "./core",
+        "./db",
+        "./auth",
+        "./model_dev"
+    ],
+    "python.linting.enabled": true,
+    "python.linting.pylintEnabled": false,
+    "python.linting.flake8Enabled": true,
+    "python.formatting.provider": "black",
+    "python.terminal.activateEnvironment": true,
+    "python.condaPath": "C:\\Users\\qorkr\\anaconda3\\Scripts\\conda.exe",
+    "python.analysis.diagnosticMode": "workspace",
+    "python.analysis.stubPath": "./typings",
+    "python.analysis.include": [
+        "**/*.py"
+    ],
+    "python.analysis.exclude": [
+        "**/__pycache__",
+        "**/node_modules",
+        "**/.git"
+    ]
+} 

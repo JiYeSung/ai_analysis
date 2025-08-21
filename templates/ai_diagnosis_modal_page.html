@@ -1,0 +1,165 @@
+{% extends 'base.html' %}
+
+{% block contentCSS %}
+  {{ super() }}
+  <!-- 2) 모달 기본 레이아웃 & 버튼 스타일 -->
+  <style>
+    /* 팝업 감싸는 배경 */
+        .popup-Wrap {
+        position: fixed;
+        top: 0; left: 0; right: 0; bottom: 0;
+        background-color: transparent !important;
+        z-index: 1000;
+        display: none;
+        }
+        .popup-Wrap.pop-on {
+        display: block;
+        }
+        /* 2) 팝업 전체를 화면 중앙에 flex 로 정렬 */
+        .popup-layer {
+        position: fixed;
+        top: 0; left: 0; right: 0; bottom: 0;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        }
+
+        /* 3) 실제 박스 스타일 */
+        .popup-box {
+        box-sizing: border-box;          /* 패딩 포함해서 width 계산 */
+        width: 600px;                     /* 원하는 고정 너비 */
+        max-width: 90%;                   /* 모바일 대응 */
+        padding: 24px 32px;               /* 여유 패딩 */
+        background: #fff;
+        border-radius: 12px;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+        position: relative;
+        }
+
+        /* 4) 제목 바 & 닫기 버튼 */
+        .pop-title {
+        position: relative;      /* 닫기 버튼 절대 위치 기준 */
+        text-align: center;
+        padding-bottom: 12px;
+        margin-bottom: 20px;
+        border-bottom: 2px solid #189376;
+        }
+        /* Bootstrap 5 의 .btn-close 기본 스타일이 이미 있으므로
+        따로 아이콘 배경 이미지를 지정할 필요가 없습니다. */
+        .pop-title .btn-close {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        }
+        .pop-close {
+        position: absolute;
+        top: 16px;
+        right: 16px;
+        }
+        .btn-pop-close {
+        width: 24px; height: 24px;
+        background: url('/static/img/admin/btn_pop_close.svg') no-repeat center;
+        border: none;
+        cursor: pointer;
+        }
+
+        /* 5) 본문 내용 */
+        .pop-con-bx {
+        font-size: 16px;
+        color: #333;
+        line-height: 1.5;
+        min-height: 60px;
+        }
+
+        /* 6) 버튼 그룹(녹음 영역) */
+        .btn-pop-box2 {
+        margin-top: 24px;
+        text-align: center;
+        }
+
+        /* 7) 마이크 버튼 */
+        #mic-button-area {
+        display: flex;
+        justify-content: center;
+        }
+        .mic-circle-btn {
+        background-color: #f44336;
+        border: none;
+        border-radius: 50%;
+        width: 64px; height: 64px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+        cursor: pointer;
+        }
+        .mic-circle-btn:hover {
+        background-color: #d32f2f;
+        }
+
+        /* 8) 녹음 컨트롤 */
+        #record-controls {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 24px;
+        margin: 24px auto 0;
+        background: #111;
+        padding: 12px 24px;
+        border-radius: 12px;
+        max-width: 400px;
+        }
+        #record-controls.hidden {
+        display: none !important;
+        }
+
+        /* 9) 녹음 버튼들 */
+        .record-btn {
+        border: none;
+        background: transparent;
+        color: #fff;
+        cursor: pointer;
+        }
+        #cancel-record,
+        .circle-btn,
+        .icon-btn {
+        width: 56px; height: 56px;
+        }
+        .text-btn {
+        font-size: 14px;
+        padding: 8px 12px;
+        background: transparent;
+        color: #fff;
+        }
+        .circle-btn {
+        background: #fff;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        }
+        .circle-btn svg { fill: #000; }
+        .icon-btn {
+        background: #333;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 10px;
+        }
+        .icon-btn svg { fill: #fff; }
+
+  </style>
+{% endblock %}
+{% block content %}
+  {% include 'component/ai_diagnosis_modal.html' %}
+{% endblock %}
+{% block contentScript %}
+  {{ super() }}
+  <script>
+    document.addEventListener('DOMContentLoaded', ()=> {
+      document.getElementById('ai-diagnosis-popup').classList.add('pop-on');
+    });
+  </script>
+{% endblock %}
+

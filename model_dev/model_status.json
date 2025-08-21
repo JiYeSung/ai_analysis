@@ -1,0 +1,12 @@
+{
+  "current_model": "gpt-4o",
+  "gpt4o_last_fail_time": "",
+  "o3mini_last_fail_time": "",
+  "gpt4omini_last_fail_time": "",
+  "retry_gpt4o_once": true,
+  "retry_o3mini_once": true,
+  "retry_gpt4omini_once": true,
+  "gpt4o_fail_count": 0,
+  "o3mini_fail_count": 0,
+  "gpt4omini_fail_count": 0
+}

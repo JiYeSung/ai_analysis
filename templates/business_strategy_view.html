@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>비즈니스 전략 도구</title>
+    <style>
+        body { 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            margin: 0; 
+            padding: 20px; 
+            background: #f5f7fa; 
+        }
+        .container { 
+            max-width: 1200px; 
+            margin: 0 auto; 
+            background: white; 
+            border-radius: 12px; 
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); 
+            overflow: hidden; 
+        }
+        .header { 
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+            color: white; 
+            padding: 30px; 
+            text-align: center; 
+        }
+        .header h1 { 
+            margin: 0; 
+            font-size: 2.5em; 
+            font-weight: 300; 
+        }
+        .header p { 
+            margin: 10px 0 0 0; 
+            opacity: 0.9; 
+            font-size: 1.1em; 
+        }
+        
+        .input-section { 
+            padding: 30px; 
+            border-bottom: 1px solid #e1e5e9; 
+        }
+        .input-grid { 
+            display: grid; 
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); 
+            gap: 20px; 
+            margin-bottom: 30px; 
+        }
+        .input-group { 
+            display: flex; 
+            flex-direction: column; 
+        }
+        .input-group label { 
+            font-weight: 600; 
+            margin-bottom: 8px; 
+            color: #333; 
+        }
+        .input-group input { 
+            padding: 12px; 
+            border: 2px solid #e1e5e9; 
+            border-radius: 8px; 
+            font-size: 14px; 
+            transition: border-color 0.3s; 
+        }
+        .input-group input:focus { 
+            outline: none; 
+            border-color: #667eea; 
+        }
+        
+        .button-group { 
+            display: flex; 
+            gap: 15px; 
+            justify-content: center; 
+            flex-wrap: wrap; 
+        }
+        .btn { 
+            padding: 15px 30px; 
+            border: none; 
+            border-radius: 8px; 
+            font-size: 16px; 
+            font-weight: 600; 
+            cursor: pointer; 
+            transition: all 0.3s; 
+            min-width: 150px; 
+        }
+        .btn-primary { 
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+            color: white; 
+        }
+        .btn-primary:hover { 
+            transform: translateY(-2px); 
+            box-shadow: 0 6px 20px rgba(102, 126, 234, 0.4); 
+        }
+        .btn-secondary { 
+            background: #f8f9fa; 
+            color: #495057; 
+            border: 2px solid #e1e5e9; 
+        }
+        .btn-secondary:hover { 
+            background: #e9ecef; 
+            border-color: #adb5bd; 
+        }
+        
+        /* Chat layout */
+        .chat-section { padding: 0 30px 30px 30px; }
+        .chat-window { 
+            height: 520px; 
+            overflow-y: auto; 
+            background: #f8f9fc; 
+            border: 1px solid #e1e5e9; 
+            border-radius: 12px; 
+            padding: 20px; 
+            display: flex; 
+            flex-direction: column; 
+            gap: 14px; 
+        }
+        .chat-message { display: flex; gap: 12px; align-items: flex-start; }
+        .chat-message.user { flex-direction: row-reverse; }
+        .chat-avatar { 
+            width: 36px; height: 36px; border-radius: 50%; 
+            display: flex; align-items: center; justify-content: center; 
+            color: white; font-weight: 700; font-size: 14px; 
+        }
+        .avatar-user { background: #94a3b8; }
+        .avatar-assistant { background: #667eea; }
+        .chat-bubble { 
+            max-width: 80%; 
+            background: white; 
+            border: 1px solid #e1e5e9; 
+            border-radius: 10px; 
+            padding: 12px 14px; 
+            box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+        }
+        .chat-bubble.user { background: #e9f3ff; border-color: #d6e4ff; }
+        .chat-bubble h4 { margin: 0 0 8px 0; color: #333; }
+        .chat-bubble .small { color: #888; font-size: 12px; }
+        .chat-input { 
+            margin-top: 12px; 
+            display: flex; 
+            align-items: center; 
+            justify-content: space-between; 
+            gap: 12px; 
+        }
+        .chat-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+        .chat-textbox {
+            flex: 1;
+            display: flex;
+            gap: 8px;
+        }
+        .chat-textbox input {
+            flex: 1;
+            padding: 12px;
+            border: 2px solid #e1e5e9;
+            border-radius: 8px;
+            font-size: 14px;
+        }
+        
+        .loading { 
+            text-align: center; 
+            color: #667eea; 
+            font-size: 18px; 
+            padding: 40px; 
+        }
+        .loading::after { 
+            content: ''; 
+            display: inline-block; 
+            width: 20px; 
+            height: 20px; 
+            border: 3px solid #f3f3f3; 
+            border-top: 3px solid #667eea; 
+            border-radius: 50%; 
+            animation: spin 1s linear infinite; 
+            margin-left: 10px; 
+        }
+        @keyframes spin { 
+            0% { transform: rotate(0deg); } 
+            100% { transform: rotate(360deg); } 
+        }
+        
+        .error { 
+            color: #dc3545; 
+            background: #f8d7da; 
+            padding: 15px; 
+            border-radius: 8px; 
+            border: 1px solid #f5c6cb;
+            margin: 20px 0; 
+        }
+        
+        .issue-item { 
+            background: #f8f9fa; 
+            padding: 20px; 
+            border-radius: 8px; 
+            margin: 15px 0; 
+            border-left: 4px solid #667eea; 
+        }
+        .issue-title { 
+            font-weight: 600; 
+            color: #333; 
+            margin-bottom: 10px; 
+        }
+        .issue-summary { 
+            color: #666; 
+            line-height: 1.6; 
+            margin-bottom: 15px; 
+        }
+        .issue-meta { 
+            display: flex; 
+            gap: 20px; 
+            flex-wrap: wrap; 
+            font-size: 14px; 
+            color: #888; 
+        }
+        .issue-meta span { 
+            background: #e9ecef; 
+            padding: 4px 8px; 
+            border-radius: 4px; 
+        }
+        
+        .chatbot-response { 
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 8px;
+            margin: 15px 0; 
+        }
+        .response-section { 
+            margin: 15px 0;
+        }
+        .response-section h4 { 
+            color: #667eea; 
+            margin-bottom: 10px; 
+        }
+        .response-list { 
+            list-style: none; 
+            padding: 0; 
+        }
+        .response-list li { 
+            background: white; 
+            padding: 10px 15px; 
+            margin: 8px 0; 
+            border-radius: 6px; 
+            border-left: 3px solid #667eea; 
+        }
+        
+        .expand-btn { 
+            background: #667eea; 
+            color: white; 
+            border: none; 
+            padding: 8px 16px; 
+            border-radius: 6px; 
+            cursor: pointer; 
+            font-size: 14px; 
+            margin-top: 15px;
+        }
+        .expand-btn:hover { 
+            background: #5a6fd8; 
+        }
+        
+        .hidden { 
+            display: none; 
+        }
+        
+        .success-message { 
+            color: #28a745; 
+            background: #d4edda; 
+            padding: 15px; 
+            border-radius: 8px; 
+            border: 1px solid #c3e6cb; 
+            margin: 20px 0; 
+        }
+        
+        .raw-response { 
+            background: #f8f9fa; 
+            border: 1px solid #e9ecef; 
+            border-radius: 8px; 
+            padding: 15px;
+            margin: 15px 0; 
+            font-family: 'Courier New', monospace; 
+            font-size: 12px; 
+            white-space: pre-wrap; 
+            max-height: 300px; 
+            overflow-y: auto; 
+        }
+        
+        .raw-response-toggle { 
+            background: #6c757d; 
+            color: white; 
+            border: none; 
+            padding: 8px 16px; 
+            border-radius: 6px;
+            cursor: pointer; 
+            font-size: 12px; 
+            margin-top: 10px; 
+        }
+        
+        .raw-response-toggle:hover { 
+            background: #5a6fd8; 
+        }
+        
+        .source-link { 
+            color: #667eea; 
+            text-decoration: none; 
+            font-weight: 500; 
+            padding: 2px 6px; 
+            background: #f8f9fa; 
+            border-radius: 4px; 
+            border: 1px solid #e9ecef; 
+            transition: all 0.3s; 
+        }
+        
+        .source-link:hover { 
+            background: #667eea; 
+            color: white; 
+            border-color: #667eea; 
+        }
+        
+        .issue-source { 
+            margin-top: 15px; 
+            padding: 10px; 
+            background: #f8f9fa; 
+            border-radius: 6px; 
+            border-left: 3px solid #667eea; 
+        }
+
+        /* Pretty toggle switch */
+        .toggle { 
+            display: inline-flex; 
+            align-items: center; 
+            gap: 10px; 
+            margin-right: 10px; 
+        }
+        .toggle-input { 
+            display: none; 
+        }
+        .toggle-label { 
+            position: relative; 
+            display: inline-block; 
+            width: 58px; 
+            height: 30px; 
+            background: #e9ecef; 
+            border-radius: 999px; 
+            cursor: pointer; 
+            transition: background 0.25s; 
+        }
+        .toggle-label::after { 
+            content: ''; 
+            position: absolute; 
+            top: 3px; 
+            left: 3px; 
+            width: 24px; 
+            height: 24px; 
+            background: white; 
+            border-radius: 50%; 
+            box-shadow: 0 2px 6px rgba(0,0,0,0.15); 
+            transition: transform 0.25s; 
+        }
+        .toggle-input:checked + .toggle-label { 
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+        }
+        .toggle-input:checked + .toggle-label::after { 
+            transform: translateX(28px); 
+        }
+        .toggle-text-on,
+        .toggle-text-off { 
+            font-size: 12px; 
+            color: #495057; 
+        }
+        .toggle-text-on { 
+            display: none; 
+        }
+        .toggle-input:checked ~ .toggle-text-on { 
+            display: inline; 
+            color: #4c59d9; 
+            font-weight: 600; 
+        }
+        .toggle-input:checked ~ .toggle-text-off { 
+            display: none; 
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🚀 비즈니스 전략 도구</h1>
+            <p>AI 기반 기업 이슈 분석 및 비즈니스 전략 수립</p>
+        </div>
+        
+        <div class="input-section">
+            <h2>📝 기본 정보 입력</h2>
+            <div class="input-grid">
+                <div class="input-group">
+                    <label>내 이름</label>
+                    <input type="text" id="my_name" placeholder="김영업" value="김영업" />
+                </div>
+                <div class="input-group">
+                    <label>내 회사명</label>
+                    <input type="text" id="my_company" placeholder="삼성전자" value="삼성전자" />
+                </div>
+                <div class="input-group">
+                    <label>내 직책</label>
+                    <input type="text" id="my_position" placeholder="직책책" value="CTO" />
+                </div>
+                <div class="input-group">
+                    <label>내 회사 업종</label>
+                    <input type="text" id="my_industry" placeholder="반도체 생산" value="반도체 생산" />
+                </div>
+                <div class="input-group">
+                    <label>상대방 이름</label>
+                    <input type="text" id="target_name" placeholder="상대방 이름" value="박매니저" />
+                </div>
+                <div class="input-group">
+                    <label>상대방 회사명 *</label>
+                    <input type="text" id="target_company" placeholder="상대방 회사명 (필수)" value="SK하이닉스" required />
+                </div>
+                <div class="input-group">
+                    <label>상대방 직책</label>
+                    <input type="text" id="target_position" placeholder="상대방 직책" value="CTO"/>
+                </div>
+                <div class="input-group">
+                    <label>상대방 회사 업종</label>
+                    <input type="text" id="target_industry" placeholder="상대방 회사 업종" value="반도체 생산" />
+                </div>
+            </div>
+            
+            <div class="button-group">
+                <button class="btn btn-primary" onclick="getCompanyIssues()">📰 기업 이슈 분석</button>
+            </div>
+        </div>
+        
+        <div class="chat-section">
+            <div id="chat-window" class="chat-window"></div>
+            <div class="chat-input">
+                <div class="chat-actions">
+                    <button class="btn btn-secondary" onclick="getChatbotResponse(1)">🤝 관계 구축</button>
+                    <button class="btn btn-secondary" onclick="getChatbotResponse(2)">💼 거래 전략</button>
+                    <button class="btn btn-secondary" onclick="getChatbotResponse(3)">🎯 전략 분석</button>
+                </div>
+                <div class="chat-textbox">
+                    <input id="user_message" type="text" placeholder="메시지를 입력하세요... (관련 주제일 때만 응답)" />
+                    <button class="btn btn-primary" onclick="sendUserMessage()">전송</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 채팅 유틸
+        let lastLoadingNode = null;
+
+        function appendMessage(role, html) {
+            const chat = document.getElementById('chat-window');
+            const wrapper = document.createElement('div');
+            wrapper.className = 'chat-message' + (role === 'user' ? ' user' : '');
+            const avatar = document.createElement('div');
+            avatar.className = 'chat-avatar ' + (role === 'user' ? 'avatar-user' : 'avatar-assistant');
+            avatar.textContent = role === 'user' ? 'U' : 'A';
+            const bubble = document.createElement('div');
+            bubble.className = 'chat-bubble' + (role === 'user' ? ' user' : '');
+            bubble.innerHTML = html;
+            wrapper.appendChild(avatar);
+            wrapper.appendChild(bubble);
+            chat.appendChild(wrapper);
+            chat.scrollTop = chat.scrollHeight;
+            return wrapper;
+        }
+
+        // 안전한 텍스트 출력용 이스케이프
+        function escapeHTML(s){
+            return (String(s || ''))
+                .replace(/&/g,'&amp;')
+                .replace(/</g,'&lt;')
+                .replace(/>/g,'&gt;')
+                .replace(/"/g,'&quot;')
+                .replace(/'/g,'&#39;');
+        }
+
+        const PROMPT_HINTS = {
+            1: ['관계','협력','커뮤니케이션','파트너십','신뢰','고객','소통'],
+            2: ['거래','계약','시장','가격','경쟁','협상','수익','비용','시장규모','경쟁수준','진입장벽','전략'],
+            3: ['전략','투자','성장','신사업','포지셔닝','시장','파트너십','ai','기술','확장']
+        };
+        function normalize(s){ return (s||'').toLowerCase().trim(); }
+        function detectPromptTypeFromText(text){
+            const t=normalize(text);
+            let best=3, bestScore=0;
+            [1,2,3].forEach(pt=>{
+                const hints=PROMPT_HINTS[pt]||[];
+                let score=0; hints.forEach(h=>{ if(t.includes(normalize(h))) score++; });
+                if(score>bestScore){ bestScore=score; best=pt; }
+            });
+            return best;
+        }
+        async function sendUserMessage(){
+            const input=document.getElementById('user_message');
+            const text=input.value||''; if(!text.trim()) return;
+            appendMessage('user', escapeHTML(text));
+            input.value='';
+            const payload=getInputData();
+            payload.user_message = text; // 자유채팅: prompt_type 미전송
+            showLoading('답변을 생성하고 있습니다...');
+            try{
+                const response = await fetch('/business-strategy/chatbot', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+                });
+                const data = await response.json();
+                if(data.success){ clearLoading(); displayChatbotResponse(data.data, payload.prompt_type); }
+                else { clearLoading(); showError('챗봇 응답 생성에 실패했습니다.'); }
+            }catch(e){ clearLoading(); showError(`API 호출 실패: ${e.message}`); }
+        }
+
+        // 기업 이슈 분석
+        async function getCompanyIssues() {
+            const payload = getInputData();
+            if (!payload.target_company) {
+                showError('상대방 회사명을 입력해주세요.');
+                return;
+            }
+            // (지능형 토글 제거됨)
+            
+            showLoading('기업 이슈를 분석하고 있습니다...');
+            
+            try {
+                const response = await fetch('/business-strategy/company-issues', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload)
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    clearLoading();
+                    displayCompanyIssues(data.data);
+                } else {
+                    clearLoading();
+                    showError('기업 이슈 분석에 실패했습니다.');
+                }
+            } catch (error) {
+                clearLoading();
+                showError(`API 호출 실패: ${error.message}`);
+            }
+        }
+
+        // (지능형 토글 제거됨)
+        
+        // 챗봇 응답
+        async function getChatbotResponse(promptType) {
+            const payload = getInputData();
+            payload.prompt_type = promptType;
+            
+            if (!payload.target_company) {
+                showError('상대방 회사명을 입력해주세요.');
+                return;
+            }
+            
+            const promptNames = {
+                1: '인간관계 구축 전략',
+                2: '비즈니스 거래 전략',
+                3: '전략적 사업 분석'
+            };
+            
+            showLoading(`${promptNames[promptType]}을 생성하고 있습니다...`);
+            
+            try {
+                const response = await fetch('/business-strategy/chatbot', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload)
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    clearLoading();
+                    displayChatbotResponse(data.data, promptType);
+                } else {
+                    clearLoading();
+                    showError('챗봇 응답 생성에 실패했습니다.');
+                }
+            } catch (error) {
+                clearLoading();
+                showError(`API 호출 실패: ${error.message}`);
+            }
+        }
+        
+        // 입력 데이터 수집
+        function getInputData() {
+            return {
+                my_name: document.getElementById('my_name').value,
+                my_company: document.getElementById('my_company').value,
+                my_position: document.getElementById('my_position').value,
+                my_industry: document.getElementById('my_industry').value,
+                target_name: document.getElementById('target_name').value,
+                target_company: document.getElementById('target_company').value,
+                target_position: document.getElementById('target_position').value,
+                target_industry: document.getElementById('target_industry').value
+            };
+        }
+        
+        // 기업 이슈 결과 표시
+        function displayCompanyIssues(data) {
+            let html = `
+                <h4>📰 ${escapeHTML(data.summary || '기업 이슈 분석 결과')}</h4>
+                <div class="issue-item" style="margin:10px 0 0 0;">
+                    <div><strong>🔍 통합 요약</strong></div>
+                    <div class="issue-summary">${escapeHTML(data.integrated_summary || '요약 정보가 없습니다.')}</div>
+                </div>
+            `;
+            if (data.issues && data.issues.length > 0) {
+                html += `<div class="issue-item" style="margin-top:10px;">
+                    <div style="display:flex;align-items:center;gap:8px;justify-content:space-between;">
+                        <strong>📋 주요 이슈 상세</strong>
+                        <button class="expand-btn" onclick="toggleIssuesDetail(this)">📖 더보기</button>
+                    </div>
+                    <div id="issues-detail" class="hidden">`;
+                data.issues.forEach((issue, index) => {
+                    html += `
+                        <div class="issue-item">
+                            <div class="issue-title">${index + 1}. ${escapeHTML(issue.title || '제목 없음')}</div>
+                            <div class="issue-summary">${escapeHTML(issue.summary || '요약 없음')}</div>
+                            <div class="issue-meta">
+                                <span>영향도: ${escapeHTML(issue.impact || 'N/A')}</span>
+                                <span>날짜: ${escapeHTML(issue.published_date || 'N/A')}</span>
+                            </div>
+                            ${issue.business_opportunity ? `<div><strong>영업 기회:</strong> ${escapeHTML(issue.business_opportunity)}</div>` : ''}
+                            ${issue.risk_assessment ? `<div><strong>리스크 평가:</strong> ${escapeHTML(issue.risk_assessment)}</div>` : ''}
+                            <div class="issue-source">
+                                <strong>출처:</strong> 
+                                ${issue.url ? `<a href="${issue.url}" target="_blank" class="source-link">${escapeHTML(issue.source || '링크')}</a>` : escapeHTML(issue.source || 'N/A')}
+                            </div>
+                        </div>`;
+                });
+                html += `</div></div>`;
+            }
+            if (data.market_trends && data.market_trends.length > 0) {
+                html += `
+                    <div class="issue-item" style="margin-top:10px;">
+                        <strong>📈 시장 트렌드</strong>
+                        <ul>${data.market_trends.map(trend => `<li>${escapeHTML(trend)}</li>`).join('')}</ul>
+                    </div>`;
+            }
+            if (data.recommended_actions && data.recommended_actions.length > 0) {
+                html += `
+                    <div class="issue-item" style="margin-top:10px;">
+                        <strong>🎯 권장 액션</strong>
+                        <ul>${data.recommended_actions.map(action => `<li>${escapeHTML(action)}</li>`).join('')}</ul>
+                    </div>`;
+            }
+            appendMessage('assistant', html);
+        }
+        
+        // 챗봇 응답 결과 표시
+        function displayChatbotResponse(data, promptType) {
+            const promptNames = {
+                1: '인간관계 구축 전략',
+                2: '비즈니스 거래 전략',
+                3: '전략적 사업 분석'
+            };
+            
+            // 서버 측 관련성 필터링 결과일 때: 간단 메시지만 표시
+            if (data && data.performance_metrics && data.performance_metrics.filtered_by_server) {
+                appendMessage('assistant', '관련된 이야기만 답변이 가능합니다.');
+                return;
+            }
+
+            const headerTitle = promptNames[promptType] || '자유 채팅';
+            let html = ``;
+            if (!promptType) {
+                // 자유채팅: 자유형 답변만 표시
+                html = `
+                    <h4>🤖 ${headerTitle}</h4>
+                    <div class="response-section">
+                        <p>${escapeHTML(data.answer || '응답이 없습니다.')}</p>
+                    </div>
+                `;
+            } else {
+                // 템플릿 프롬프트: 기존 섹션 유지
+                html = `
+                    <h4>🤖 ${headerTitle}</h4>
+                    <div class="response-section">
+                        <div><strong>💡 핵심 요약</strong></div>
+                        <p>${escapeHTML(data.answer || '응답이 없습니다.')}</p>
+                    </div>
+                    <div class="response-section">
+                        <div><strong>🔑 핵심 포인트</strong></div>
+                        <ul class="response-list">
+                            ${(data.key_points || []).map(point => `<li>${escapeHTML(point)}</li>`).join('')}
+                        </ul>
+                    </div>
+                    <div class="response-section">
+                        <div><strong>📋 구체적 제안사항</strong></div>
+                        <ul class="response-list">
+                            ${(data.recommendations || []).map(rec => `<li>${escapeHTML(rec)}</li>`).join('')}
+                        </ul>
+                    </div>
+                `;
+            }
+            
+            // 프롬프트 타입별 추가 정보 표시
+            if (promptType === 1 && data.communication_tips) {
+                html += `
+                    <div class="response-section">
+                        <h4>💬 커뮤니케이션 팁</h4>
+                        <ul class="response-list">
+                            ${data.communication_tips.map(tip => `<li>${escapeHTML(tip)}</li>`).join('')}
+                        </ul>
+                    </div>
+                `;
+            }
+            
+            if (promptType === 2 && data.market_analysis) {
+                html += `
+                    <div class="response-section">
+                        <h4>📊 시장 분석</h4>
+                        <div class="issue-meta">
+                            <span>시장 규모: ${escapeHTML(data.market_analysis.시장규모 || data.market_analysis.target_market_size || 'N/A')}</span>
+                            <span>경쟁 수준: ${escapeHTML(data.market_analysis.경쟁수준 || data.market_analysis.competition_level || 'N/A')}</span>
+                            <span>진입 장벽: ${escapeHTML(data.market_analysis.진입장벽 || data.market_analysis.entry_barriers || 'N/A')}</span>
+                        </div>
+                    </div>
+                `;
+            }
+            
+            if (promptType === 3 && data.strategic_initiatives) {
+                html += `
+                    <div class="response-section">
+                        <h4>🚀 전략적 사업</h4>
+                        <ul class="response-list">
+                            ${data.strategic_initiatives.map(initiative => `<li>${escapeHTML(initiative)}</li>`).join('')}
+                        </ul>
+                    </div>
+                `;
+            }
+            
+            // 원시 응답 데이터 표시 (토글) - 자유채팅에서는 숨김
+            if (promptType && data.raw_response) {
+                html += `
+                    <button class="raw-response-toggle" onclick="toggleRawResponse('chatbot-${promptType}', this)">
+                        🔍 원시 데이터 보기
+                    </button>
+                    <div id="raw-response-chatbot-${promptType}" class="raw-response hidden">
+                        ${escapeHTML(data.raw_response)}
+                    </div>
+                `;
+            }
+            
+            appendMessage('assistant', html);
+        }
+        
+        // 로딩 표시
+        function showLoading(message) {
+            if (lastLoadingNode) {
+                try { lastLoadingNode.remove(); } catch (e) {}
+                lastLoadingNode = null;
+            }
+            lastLoadingNode = appendMessage('assistant', `<div class="loading">${message}</div>`);
+        }
+        
+        // 에러 표시
+        function showError(message) {
+            appendMessage('assistant', `<div class="error">❌ ${message}</div>`);
+        }
+
+        function clearLoading() {
+            if (lastLoadingNode) {
+                try { lastLoadingNode.remove(); } catch (e) {}
+                lastLoadingNode = null;
+            }
+        }
+        
+        // 성공 메시지 표시
+        function showSuccess(message) {
+            document.getElementById('result').innerHTML = `<div class="success-message">✅ ${message}</div>`;
+        }
+        
+        // 원시 응답 데이터 토글
+        function toggleRawResponse(id, button) {
+            const rawDiv = document.getElementById(`raw-response-${id}`);
+            
+            if (rawDiv.classList.contains('hidden')) {
+                rawDiv.classList.remove('hidden');
+                button.textContent = '🔍 원시 데이터 숨기기';
+            } else {
+                rawDiv.classList.add('hidden');
+                button.textContent = '🔍 원시 데이터 보기';
+            }
+        }
+
+        // 이슈 상세 더보기/숨김 토글
+        function toggleIssuesDetail(expandBtn) {
+            const issuesDetailDiv = document.getElementById('issues-detail');
+
+            if (issuesDetailDiv.classList.contains('hidden')) {
+                issuesDetailDiv.classList.remove('hidden');
+                expandBtn.textContent = '📖 숨기기';
+            } else {
+                issuesDetailDiv.classList.add('hidden');
+                expandBtn.textContent = '📖 더보기';
+            }
+        }
+
+        // Enter 키로 전송 (한글 조합 중에는 무시)
+        document.addEventListener('DOMContentLoaded', () => {
+            const input = document.getElementById('user_message');
+            if (!input) return;
+            input.addEventListener('keydown', (e) => {
+                if (e.isComposing || e.keyCode === 229) return; // IME 조합 중
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    sendUserMessage();
+                }
+            });
+        });
+    </script>
+</body>
+</html>

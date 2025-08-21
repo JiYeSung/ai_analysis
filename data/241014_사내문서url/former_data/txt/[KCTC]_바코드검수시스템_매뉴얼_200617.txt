@@ -1,0 +1,106 @@
+[KCTC]_바코드검수시스템_매뉴얼-200617
+
+KCTC TPL 통합어플리케이션
+
+- 센터ID 와 화주ID 로그인 이력(쿠키) 이 전혀 없는 상황
+- 최소 CUST_ID (화주 ID) 가 설정 된 뒤 정상 로그인이 가능합니다.
+
+
+바코드 검수 시스템 매뉴얼
+
+[버튼설명]
+
+파트너설정 : 화주 선택 메뉴로 이동합니다.
+
+설치보안설정 : 업데이트를 자동설치를 위해 설정해야 합니다.
+
+로그인 : ID 정보를 확인, 수집한 뒤 서버에 접속합니다.
+
+초기화 : ID, PASSWORD 의 TEXT 를 초기화 합니다.
+
+로그인유지 : ID, PASSWORD 를 COOKIE 로 기록합니다.
+
+종료 : 프로그램을 종료합니다.
+
+바코드 검수 시스템 매뉴얼
+1. 설치 후 최초 화면
+로그인 전 업데이트 서버와 연결하여 버전체크 결과 텍스트입니다
+프로그램 버전 정보
+                    ![설치_후_최초화면](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_001_img_001.png)
+
+
+
+2. 파트너 메뉴설정
+TEST 를 위해 표기
+[Default]
+
+
+[설정됨]
+- 해당 페이지로 이동 후 재 설정이 가능합니다.
+JTI, MH, PRK, MINISO, TAMIYA, 인천 위험물센터, BEERK, 신세계L&B
+
+화주 로고 선택으로 설정할 수 있습니다.
+
+                    ![파트너_메뉴설정](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_002_img_001.png)
+
+로그인 ID 와 별개로 파트너를 선택할 수 있습니다.
+설정저장 클릭하면 셋팅 값이 저장되고 로그인화면으로 이동됩니다.
+
+
+KCTC TPL 통합어플리케이션
+3. 프로그램의 업데이트
+                    ![통합로그인](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_003_img_001.png)
+
+신규 버전이 있을때 만 업데이트 버튼이 활성화 됩니다.
+설치보안설정
+해당 옵션이 활성화 되어있어야 다운로드 후 자동 설치가 진행됩니다.
+자동 설치가 진행되지 않아도 다운은 완료되어 있어 저장된 경로에서 수동설치를 진행할 수 있습니다. 
+
+
+4. 화주별 메뉴 진입
+
+                    ![화주별_로그인_메인메뉴_JTIK_테스트센터](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_004_img_001.png)
+앞서 화주설정이 끝난 후 로그인에 성공하면
+로그인 ID 의 센터권한정보를 획득하여
+해당 센터 서버로 연결합니다.
+
+
+
+
+5. 화주별 메인메뉴정보
+JTIK
+                    ![화주별_메인메뉴정보_JTIK](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_005_img_001.png)
+
+5. 화주별 메뉴정보
+MH
+                    ![화주별_메인메뉴정보_MH](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_006_img_001.png)
+
+5. 화주별 메뉴정보
+PRK
+                    ![화주별_메인메뉴정보_PRK](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_007_img_001.png)
+
+
+5. 화주별 메뉴정보
+미니소
+                    ![화주별_메인메뉴정보_미니소](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_008_img_001.png)
+
+
+5. 화주별 메뉴정보
+한국타미야
+                    ![화주별_메인메뉴정보_한국타미야](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_009_img_001.png)
+
+
+
+5. 화주별 메뉴정보
+인천 위험물센터
+                    ![화주별_메인메뉴정보_인천위험물센터](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_010_img_001.png)
+
+5. 화주별 메뉴정보
+비어케이
+                    ![화주별_메인메뉴정보_비어케이](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_011_img_001.png)
+
+
+5. 화주별 메뉴정보
+신세계 L&B, 까브드뱅
+                    ![화주별_메인메뉴정보_신세계L&B_까브드뱅](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_바코드검수시스템_매뉴얼_200617/page_012_img_002.png)
+                    

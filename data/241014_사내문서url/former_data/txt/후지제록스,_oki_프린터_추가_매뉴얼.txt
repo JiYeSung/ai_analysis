@@ -1,0 +1,34 @@
+후지제록스, oki 프린터 추가 매뉴얼
+
+대상 프린터 IP 확인(복합기)
+검색창에 프린터 및 스캐너 설정 클릭 
+
+프린터 및 스캐너 추가 클릭
+
+검색 결과 하단 ‘원하는 프린터가 목록에 없습니다.’ 클릭
+
+‘TCP/IP 주소 또는 호스트 이름으로 프린터 추가’ 클릭
+
+                    ![후지제록스,_oki_추가_매뉴얼(1)](https://chatdocai.kctc.co.kr/document/img/후지제록스,_oki_프린터_추가_매뉴얼/page_001_img_001.png)
+                    
+                    ![후지제록스,_oki_추가_매뉴얼(2)](https://chatdocai.kctc.co.kr/document/img/후지제록스,_oki_프린터_추가_매뉴얼/page_001_img_002.png)
+                    
+                    ![후지제록스,_oki_추가_매뉴얼(3)](https://chatdocai.kctc.co.kr/document/img/후지제록스,_oki_프린터_추가_매뉴얼/page_001_img_003.png)
+
+호스트 이름 또는 IP주소에 1번에서 확인한 IP 입력
+
+추가 완료 확인
+
+                    ![후지제록스,_oki_추가_매뉴얼(4)](https://chatdocai.kctc.co.kr/document/img/후지제록스,_oki_프린터_추가_매뉴얼/page_002_img_001.png)
+                    
+                    ![후지제록스,_oki_추가_매뉴얼(5)](https://chatdocai.kctc.co.kr/document/img/후지제록스,_oki_프린터_추가_매뉴얼/page_002_img_002.png)
+                    
+                    ![후지제록스,_oki_추가_매뉴얼(6)](https://chatdocai.kctc.co.kr/document/img/후지제록스,_oki_프린터_추가_매뉴얼/page_002_img_003.png)
+프린터 공유 – 공유안함 체크
+
+테스트 페이지 인쇄 클릭 해서 대상 프린터와 연결 여부 확인
+
+
+                    ![후지제록스,_oki_추가_매뉴얼(7)](https://chatdocai.kctc.co.kr/document/img/후지제록스,_oki_프린터_추가_매뉴얼/page_003_img_001.png)
+                    
+                    ![후지제록스,_oki_추가_매뉴얼(8)](https://chatdocai.kctc.co.kr/document/img/후지제록스,_oki_프린터_추가_매뉴얼/page_003_img_002.png)

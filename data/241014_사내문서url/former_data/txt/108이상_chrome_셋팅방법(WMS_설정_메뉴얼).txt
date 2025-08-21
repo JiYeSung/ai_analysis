@@ -1,0 +1,19 @@
+108이상_chrome_셋팅방법(WMS 설정 메뉴얼)
+
+크롬 설정 방법
+
+108이상 chrome 세팅 방법
+
+
+1. 주소창에 chrome://flags/ 입력 후 엔터
+
+                    ![108이상_chrome_세팅_방법(1)](https://chatdocai.kctc.co.kr/document/img/108이상_chrome_셋팅방법%28WMS_설정_메뉴얼%29/page_001_img_001.png)
+
+
+2. 돋보기 검색에서 Insecure origins treated as secure 입력 후 엔터
+                    ![108이상_chrome_세팅_방법(2)](https://chatdocai.kctc.co.kr/document/img/108이상_chrome_셋팅방법%28WMS_설정_메뉴얼%29/page_001_img_002.png)
+                    
+
+3. 네모박스에 http://203.236.80.38:7003/ 입력 후 Enabled 선택
+                    ![108이상_chrome_세팅_방법(3)](https://chatdocai.kctc.co.kr/document/img/108이상_chrome_셋팅방법%28WMS_설정_메뉴얼%29/page_001_img_003.png)
+                    

@@ -1,0 +1,52 @@
+maersk 한국 로컬 비용 (수입)
+
+한국 로컬 비용 안내 (2020년 1월 선적기준)
+THC(Terminal Handling Charge)
+광양터미널
+비용설명 컨테이너사이즈 컨테이너 종류
+부산/인천터미널
+20 Dry 140,000
+40 Dry 190,000
+40HQ High 190,000
+20 Reefer 250,000
+터미널화물
+40 Reefer 370,000
+처리비
+40HQ High Reefer 370,000
+20 Special/Dangerous 250,000
+40 Special/Dangerous 370,000
+40HQ High Special/Dangerous 370,000
+IMP(Import Service Charge)
+비용설명 컨테이너사이즈 컨테이너 종류 모든터미널
+Dry 35,000
+20
+컨테이너 Reefer 45,000
+클리닝비 Dry 50,000
+40/45
+Reefer 60,000
+DOC(Documentation Fee)
+비용 설명 컨테이너 사이즈 컨테이너 종류 모든 터미널
+General 45,000
+서류 비용 ALL
+Dangerous 75,000
+AMD(Documentation Amendment Fee)
+비용 설명 컨테이너 사이즈 컨테이너 종류 모든 터미널
+서류 정정
+ALL ALL 40,000
+비용
+EMI(Equipment Management Fee)
+비용 설명 컨테이너 사이즈 컨테이너 종류 모든 터미널
+컨테이너
+ALL ALL 64,000
+관리 비용
+비용 관련 FAQ
+Q. WFG(부두사용료)는따로부과되지않나요?
+네, 머스크라인은 더욱 간편한 정산 처리를 위하여 WFG를 THC에 포함하고 있습니다.
+Q. EMI-Equipment Management Import 는무엇인가요?
+Scrap metal/ Aluminum/ Iron, Steel/ Base Metals/ Copper 와 같은 컨테이너에
+손상을 끼칠수 있는 품목에 대하여 일괄적으로 부과하는 컨테이너 관리 비용입니다.
+해당 비용은 2014년 1월부터 부과되기 시작했습니다.
+Classification: Internal
+
+                    ![(9, 0, 359, 169, 8, 'DeviceRGB', '', 'Image9', 'FlateDecode')](https://chatdocai.kctc.co.kr/document/img/maersk_한국_로컬_비용_%28수입%29/page_001_img_001.png)
+                    

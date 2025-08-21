@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>AI 심리상담 테스트</title>
+</head>
+<body>
+    <h1>AI 심리상담 테스트</h1>
+
+    <!-- 파일 업로드 -->
+    <input type="file" id="textFile" accept=".txt"><br><br>
+
+    <!-- 진단 버튼 -->
+    <button onclick="sendDiagnosis()">진단</button>
+
+    <!-- 처방 버튼 (초기에는 비활성화) -->
+    <button id="prescriptionBtn" onclick="sendPrescription()" disabled>처방</button>
+
+    <h2>📋 진단 결과</h2>
+    <pre id="diagnosisResult"></pre>
+
+    <h2>💊 처방 결과</h2>
+    <pre id="prescriptionResult"></pre>
+    <div id="spinner" style="display: none; position: fixed; z-index: 9999; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center;">
+        <div class="loader"></div>
+        <p>⏳ 분석 중입니다... 잠시만 기다려주세요.</p>
+    </div>
+    <h2>🧠 문장 문맥 검증</h2>
+    <textarea id="sentenceInput" rows="5" cols="60" placeholder="검증할 문장을 입력하세요..."></textarea><br>
+    <button onclick="verifySentence()">문맥 검증 요청</button>
+
+    <h3>🔍 문맥 이상 단어</h3>
+    <pre id="verificationResult"></pre>
+
+    <h2>🔮 운세 테스트</h2>
+
+<form id="fortuneForm" onsubmit="event.preventDefault(); requestFortune();">
+    <label>이름: <input type="text" id="name" required></label><br><br>
+
+    <label>생년월일:
+        <input type="date" id="birthdate" required>
+    </label><br><br>
+
+    <label>양력/음력:
+        <select id="calendarType">
+            <option value="양력">양력</option>
+            <option value="음력">음력</option>
+        </select>
+    </label><br><br>
+
+    <label>태어난 시각:
+        <select id="birthTime">
+            <option value="미상">미상</option>
+            <option value="0100">오전 1시</option>
+            <option value="0200">오전 2시</option>
+            <option value="0300">오전 3시</option>
+            <option value="0400">오전 4시</option>
+            <option value="0500">오전 5시</option>
+            <option value="0600">오전 6시</option>
+            <option value="0700">오전 7시</option>
+            <option value="0800">오전 8시</option>
+            <option value="0900">오전 9시</option>
+            <option value="1000">오전 10시</option>
+            <option value="1100">오전 11시</option>
+            <option value="1200">정오</option>
+            <option value="1300">오후 1시</option>
+            <option value="1400">오후 2시</option>
+            <option value="1500">오후 3시</option>
+            <option value="1600">오후 4시</option>
+            <option value="1700">오후 5시</option>
+            <option value="1800">오후 6시</option>
+            <option value="1900">오후 7시</option>
+            <option value="2000">오후 8시</option>
+            <option value="2100">오후 9시</option>
+            <option value="2200">오후 10시</option>
+            <option value="2300">오후 11시</option>
+            <option value="0000">자정</option>
+        </select>
+    </label><br><br>
+
+    <label>성별:
+        <select id="gender">
+            <option value="남성">남성</option>
+            <option value="여성">여성</option>
+        </select>
+    </label><br><br>
+
+    <label>운세 종류:
+        <select id="fortuneType">
+            <option value="오늘의 운세">오늘의 운세</option>
+            <option value="이달의 운세">이달의 운세</option>
+            <option value="올해의 운세">올해의 운세</option>
+            <option value="평생 운세">평생 운세</option>
+        </select>
+    </label><br><br>
+
+    <button type="submit">운세 요청</button>
+</form>
+
+<h3>📜 운세 결과</h3>
+<pre id="fortuneResult"></pre>
+    <script>
+        let diagnosisText = ""; // 진단 결과 저장용
+
+        // 파일 내용 읽기
+        function readTextFile(file, callback) {
+            const reader = new FileReader();
+            reader.onload = () => callback(reader.result);
+            reader.readAsText(file, "utf-8");
+        }
+
+        // 진단 요청
+        function sendDiagnosis() {
+            const fileInput = document.getElementById('textFile');
+            const file = fileInput.files[0];
+
+            if (!file) {
+                alert("텍스트 파일을 업로드해주세요.");
+                return;
+            }
+
+            showSpinner();  // ✅ 스피너 표시
+
+            readTextFile(file, function (text) {
+                fetch("/mind/get-psychology-print", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ text })
+                })
+                .then(res => res.json())
+                .then(data => {
+                    hideSpinner();  // ✅ 스피너 숨기기
+                    if (data.status === "yes") {
+                        diagnosisText = data.result;
+                        document.getElementById("diagnosisResult").textContent = data.result;
+                        document.getElementById("prescriptionBtn").disabled = false;
+                    } else {
+                        alert("진단 실패: " + data.error);
+                    }
+                })
+                .catch(err => {
+                    hideSpinner();
+                    alert("요청 실패: " + err.message);
+                });
+            });
+        }
+
+        // 처방 요청
+        function sendPrescription() {
+            if (!diagnosisText) {
+                alert("먼저 진단을 진행해주세요.");
+                return;
+            }
+
+            showSpinner();
+
+            fetch("/mind/get-psychology-result", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text: diagnosisText })
+            })
+            .then(res => res.json())
+            .then(data => {
+                hideSpinner();
+                if (data.status === "yes") {
+                    document.getElementById("prescriptionResult").textContent = data.result;
+                } else {
+                    alert("처방 실패: " + data.error);
+                }
+            })
+            .catch(err => {
+                hideSpinner();
+                alert("요청 실패: " + err.message);
+            });
+        }
+
+        // 스피너 표시/숨기기 함수
+        function showSpinner() {
+            document.getElementById("spinner").style.display = "block";
+        }
+        function hideSpinner() {
+            document.getElementById("spinner").style.display = "none";
+        }
+        function verifySentence() {
+            const input = document.getElementById("sentenceInput").value;
+            if (!input) {
+                alert("문장을 입력해주세요.");
+                return;
+            }
+
+            showSpinner(); // 스피너 표시
+
+            fetch("/rg/ai-sentence-verification", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text: input })
+            })
+            .then(res => res.json())
+            .then(data => {
+                hideSpinner(); // 스피너 숨김
+                if (data.status === "yes") {
+                    document.getElementById("verificationResult").textContent =
+                        Array.isArray(data.result) ? data.result.join("\n") : JSON.stringify(data.result, null, 2);
+                } else {
+                    alert("검증 실패: " + data.error);
+                }
+            })
+            .catch(err => {
+                hideSpinner();
+                alert("요청 실패: " + err.message);
+            });
+        }
+        function requestFortune() {
+            const name = document.getElementById("name").value.trim();
+            const birthdate = document.getElementById("birthdate").value; // YYYY-MM-DD
+            const calendarType = document.getElementById("calendarType").value;
+            const birthTime = document.getElementById("birthTime").value; // 예: "1530"
+            const gender = document.getElementById("gender").value;
+            const fortuneType = document.getElementById("fortuneType").value;
+
+            if (!name || !birthdate) {
+                alert("이름과 생년월일을 입력해주세요.");
+                return;
+            }
+
+            // 생년월일 YYYY-MM-DD → YYYYMMDD로 변환
+            const birth = birthdate.replace(/-/g, "");
+
+            const payload = {
+                birth: birth,               // 예: "19910916"
+                birthType: calendarType,    // 예: "양력"
+                birthTime: birthTime,       // 예: "1530"
+                gender: gender,             // 예: "남성"
+                name: name,                 // 예: "박준희"
+                type: fortuneType           // 예: "오늘의 운세"
+            };
+
+            fetch("https://nabs.kr/fortune-telling-response", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.status === "yes") {
+                    document.getElementById("fortuneResult").textContent = JSON.stringify(data.result, null, 2);
+                } else {
+                    alert("운세 요청 실패: " + data.error);
+                }
+            })
+            .catch(err => {
+                alert("요청 중 오류가 발생했습니다: " + err.message);
+            });
+        }
+
+    </script>
+    <style>
+        #spinner {
+            display: none;
+            position: fixed;
+            z-index: 9999;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+        }
+        .loader {
+            border: 8px solid #f3f3f3;
+            border-top: 8px solid #3498db;
+            border-radius: 50%;
+            width: 60px;
+            height: 60px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        </style>
+        
+        <div id="spinner">
+            <div class="loader"></div>
+            <p>분석 중입니다... 잠시만 기다려주세요.</p>
+        </div>
+        
+</body>
+</html>

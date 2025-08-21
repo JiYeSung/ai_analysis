@@ -1,0 +1,38 @@
+브라더 프린터 변경 가이드
+
+브라더 프린터 변경 방법
+
+1. 해당 파일 다운로드 후 바탕화면으로 옮겨주세요.
+                    ![브라더_프린터_변경_가이드(1)](https://chatdocai.kctc.co.kr/document/img/브라더_프린터_변경_가이드/page_001_img_003.png)
+
+2. 파일 실행 하면 “gdi”라는 폴더가 생깁니다.
+                    ![브라더_프린터_변경_가이드(2)](https://chatdocai.kctc.co.kr/document/img/브라더_프린터_변경_가이드/page_001_img_004.png)
+
+3. gdi 폴더에 접속하시고 dpinstx64.exe를 실행시켜주세요.
+
+
+4. 윈도우 키 옆의 돋보기 버튼에서 프린터를 검색하시고, “프린터 및 스캐너”에 들어가주세요
+
+
+5. “프린터 및 스캐너 추가” 선택 후 “원하는 프린터가 목록에 없습니다” 선택
+                    ![브라더_프린터_변경_가이드(3)](https://chatdocai.kctc.co.kr/document/img/브라더_프린터_변경_가이드/page_001_img_001.png)
+
+
+6. IP 주소 또는 호스트 이름으로 프린터 추가 선택
+                    ![브라더_프린터_변경_가이드(4)](https://chatdocai.kctc.co.kr/document/img/브라더_프린터_변경_가이드/page_001_img_002.png)
+
+7. 장치 유형을 “TCP/IP 장치로 변경”
+                    ![브라더_프린터_변경_가이드(5)](https://chatdocai.kctc.co.kr/document/img/브라더_프린터_변경_가이드/page_002_img_001.png)
+
+8. 해당 프린터 IP 주소 입력
+                    ![브라더_프린터_변경_가이드(6)](https://chatdocai.kctc.co.kr/document/img/브라더_프린터_변경_가이드/page_002_img_002.png)
+
+9. “Brother HL-L8360DW series” 선택
+                    ![브라더_프린터_변경_가이드(7)](https://chatdocai.kctc.co.kr/document/img/브라더_프린터_변경_가이드/page_003_img_001.png)
+
+10. “현재 설치되어 있는 드라이버 사용” 선택
+                    ![브라더_프린터_변경_가이드(8)](https://chatdocai.kctc.co.kr/document/img/브라더_프린터_변경_가이드/page_003_img_002.png)
+
+11. 공유 안함 선택
+                    ![브라더_프린터_변경_가이드(9)](https://chatdocai.kctc.co.kr/document/img/브라더_프린터_변경_가이드/page_004_img_001.png)
+                    

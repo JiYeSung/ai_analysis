@@ -1,0 +1,68 @@
+
+보세 운송 시 운송배차 관계로 인해  보세운송 요청 접수(통보)시점은 도착 요청일 하루 전 낮 12시까지로 한다   
+관세사에서 보세운송 요청을 메일로 발송한  일시 : 2022년 11월 03일 11시40분
+                 (운송요청일 전날 오전)
+ 
+ ☞ 메일 접수한 후 전화 통화함
+운송(도착) 요청 일시 : 11월 07일 08시00분
+ ( 보세운송 요청 동의서 접수일 다음날) 
+
+
+                    ![(49, 0, 1007, 1029, 8, 'DeviceRGB', '', 'Image49', 'DCTDecode')](https://chatdocai.kctc.co.kr/document/img/보세운송_신고시_정확성_확인_교육자료/page_001_img_007.png)
+                    
+                    ![(50, 0, 745, 313, 8, 'DeviceRGB', '', 'Image50', 'DCTDecode')](https://chatdocai.kctc.co.kr/document/img/보세운송_신고시_정확성_확인_교육자료/page_001_img_008.png)
+
+
+
+
+D/O 접수 및 운송 오다 등록을 위한 시스템 입력작업 
+2022년 11월 03일 13시10분경 운송 오다 입력 
+D/O를  접수 한다 (메일 또는 FAX)
+2. 보세운송 요청 동의서와 D/O를 대조(B/L 번호) 확인한다 
+3. 보세운송 요청 동의서를 참고로 시스템에 입력작업(운송 오다 등록)을  한다
+
+
+                    ![(87, 0, 219, 135, 8, 'DeviceRGB', '', 'Image87', 'DCTDecode')](https://chatdocai.kctc.co.kr/document/img/보세운송_신고시_정확성_확인_교육자료/page_002_img_008.png)
+                    
+                    ![(88, 0, 225, 320, 8, 'DeviceRGB', '', 'Image88', 'DCTDecode')](https://chatdocai.kctc.co.kr/document/img/보세운송_신고시_정확성_확인_교육자료/page_002_img_009.png)
+                    
+                    ![(89, 0, 240, 320, 8, 'DeviceRGB', '', 'Image89', 'DCTDecode')](https://chatdocai.kctc.co.kr/document/img/보세운송_신고시_정확성_확인_교육자료/page_002_img_010.png)
+
+
+
+
+보세운송 요청서 (운송 요청) 와  시스템 입력 일치 여부 확인
+◐ B/L 번호 일치 여부 확인
+◐ 도착 일시 입력 정확성 여부 확인
+◐ 도착지 일치 여부 확인
+시스템 입력 정보
+시스템 입력 정보
+
+
+                    ![(88, 0, 225, 320, 8, 'DeviceRGB', '', 'Image88', 'DCTDecode')](https://chatdocai.kctc.co.kr/document/img/보세운송_신고시_정확성_확인_교육자료/page_003_img_009.png)
+                    
+                    ![(126, 0, 875, 374, 8, 'DeviceRGB', '', 'Image126', 'DCTDecode')](https://chatdocai.kctc.co.kr/document/img/보세운송_신고시_정확성_확인_교육자료/page_003_img_010.png)
+                    
+                    ![(127, 0, 882, 502, 8, 'DeviceRGB', '', 'Image127', 'DCTDecode')](https://chatdocai.kctc.co.kr/document/img/보세운송_신고시_정확성_확인_교육자료/page_003_img_011.png)
+                    보세운송 요청서 (운송요청) 와 보세운송 면허사항 대조 확인
+
+
+
+
+보세운송 요청서 (운송요청) 와 보세운송 면허사항 대조 확인
+
+운송 오다를 시스템에 입력하고 나면 보세운송 면허를 한 후 운송 요청서와 대조 면허 정확성 여부를 확인한다
+
+◐ B/L 번호 일치 여부 확인         ◐도착지(반입장소)일치 여부 확인     ◐ 보세운송 신고일자 및 운송기간 확인
+ 
+                    ![(144, 0, 884, 834, 8, 'DeviceRGB', '', 'Image144', 'DCTDecode')](https://chatdocai.kctc.co.kr/document/img/보세운송_신고시_정확성_확인_교육자료/page_004_img_005.png)
+                    
+                    ![(88, 0, 225, 320, 8, 'DeviceRGB', '', 'Image88', 'DCTDecode')](https://chatdocai.kctc.co.kr/document/img/보세운송_신고시_정확성_확인_교육자료/page_004_img_006.png)
+                    
+
+
+
+
+
+
+

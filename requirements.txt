@@ -1,0 +1,40 @@
+# FastAPI and web server
+fastapi>=0.116.0
+uvicorn>=0.35.0
+python-dotenv>=1.0.0
+
+# Pydantic settings management
+pydantic>=2.7.0
+pydantic-settings>=2.10.0
+
+# OpenAI API
+openai>=1.100.0
+
+# HTTP client
+httpx>=0.28.0
+requests>=2.31.0
+
+# Data processing
+pandas>=2.0.0
+numpy>=1.24.0
+
+# RSS and news processing
+feedparser>=6.0.0
+beautifulsoup4>=4.12.0
+lxml>=4.9.0
+
+# Database
+pymysql>=1.1.0
+sqlalchemy>=2.0.0
+
+# File processing
+python-multipart>=0.0.6
+aiofiles>=23.0.0
+
+# Utilities
+python-dateutil>=2.8.0
+pytz>=2023.3
+
+# Development tools
+pytest>=7.0.0
+black>=23.0.0

@@ -1,0 +1,14 @@
+스캔파일 잡기 매뉴얼
+
+스캔 파일 설정 방법
+
+1. 파일탐색기 아이콘을 우클릭해 파일탐색기를 연다
+                    ![스캔파일_잡기_매뉴얼(1)](https://chatdocai.kctc.co.kr/document/img/스캔파일_잡기_매뉴얼/page_001_img_001.png)
+
+
+2. \\200.200.200.191 검색
+                    ![스캔파일_잡기_매뉴얼(2)](https://chatdocai.kctc.co.kr/document/img/스캔파일_잡기_매뉴얼/page_001_img_002.png)
+
+
+3. 스캔한 폴더로 들어가서 찾기
+                    ![스캔파일_잡기_매뉴얼(3)](https://chatdocai.kctc.co.kr/document/img/스캔파일_잡기_매뉴얼/page_001_img_003.png)

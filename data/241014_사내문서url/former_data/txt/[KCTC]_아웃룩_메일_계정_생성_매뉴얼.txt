@@ -1,0 +1,89 @@
+
+KCTC 아웃룩 메일    계정 생성 매뉴얼
+* 설치문의   - 정보기술부 (02-310-0755 부터 6)
+
+아웃룩 계정 생성 방법 (매뉴얼)
+
+1. 아웃룩 실행 후 보기와 같이(1) 파일 클릭
+2. 보기와 같이 정보에서 (1) 계정 추가 클릭
+
+                    ![아웃룩_계정_생성_(1)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_002_img_001.png)
+                    
+                    ![아웃룩_계정_생성_(2)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_002_img_002.png)
+
+
+3. 보기와 같이 계정 추가에서 (1)수동 설정 또는 추가 서버 유형 체크 후 (2) 다음 클릭
+4. 보기와 같이 (1) POP 또는 IMAP 체크 후 (2) 다음 클릭
+
+                    ![아웃룩_계정_생성_(3)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_003_img_001.png)
+                    
+                    ![아웃룩_계정_생성_(4)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_003_img_002.png)
+
+
+5. 보기와 같이 (1) 사용자 정보 정확히 입력 후 서버 정보는 보기와 같이 mail.kctc.co.kr 입력 후 로그온 정보 사용자 이름 입력 암호는 KCTC에서 지급 받은 메일 암호 입력 후 (2) 계정 설정 테스트 클릭 후 암호가 맞는지 확인 후 (3) 기타 설정 클릭
+6. 보기와 같이 (1) 보내는 메일 서버 클릭 후 (2) 보내는 메일 서버 인증 필요 체크 후 밑에 받는 메일 서버와 동일한 설정 사용 체크 후 (3) 확인 클릭
+
+
+                    ![아웃룩_계정_생성_(5)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_004_img_001.png)
+                    
+                    ![아웃룩_계정_생성_(6)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_004_img_002.png)
+
+
+다시 1.에 (4)로 돌아와 다음 클릭 
+* 만약 기존 데이터 파일이 있던 경우는 (*) 참고하여 기존 데이터 파일 추가 후 똑같이 진행*
+
+
+7. 작업 완료 메시지 확인 후 (1) 닫기 클릭
+                    ![아웃룩_계정_생성_(7)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_005_img_001.png)
+
+8. 보기와 같이 (1) 실행 완료 확인 후 (2) 마침 클릭
+                    ![아웃룩_계정_생성_(8)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_005_img_002.png)
+
+9. 보기와 같이 (1) 연결된 계정 메일 확인 후 (2) 보기와 같이 모든 폴더 보내기/받기 클릭
+                    ![아웃룩_계정_생성_(9)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_005_img_003.png)
+
+10. 보내기 받기 작업 완료 후 메일 정상 여부 확인
+11. 아웃룩 계정 생성 완료
+
+                    ![아웃룩_계정_생성_(10)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_005_img_005.png)
+
+
+
+
+
+*예전에 사용하던 데이터 파일 추가 방법
+
+1. 보기와 같이 (1) 파일 클릭
+2. 보기와 같이 (1) 정보 클릭 후 (2) 계정 설정 클릭 후 계정 설정 다시 한번 더 클릭
+
+
+3. 보기와 같이 (1) 데이터 파일 클릭 후 (2) 보기와 같이 추가 클릭
+
+                    ![예전_사용_파일_추가_방법(1)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_006_img_001.png)
+                    
+                    ![예전_사용_파일_추가_방법(2)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_006_img_002.png)
+                    
+                    ![예전_사용_파일_추가_방법(3)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_006_img_003.png)
+                    
+
+
+*예전에 사용하던 데이터 파일 추가 방법
+
+1. 보기와 같이 (1) 추가하고 싶은 파일 클릭 후 (2) 확인 클릭
+2. 보기와 같이 (1) 파일이 추가 되었는지 확인 후 (2) 닫기 클릭
+                    
+
+                    ![예전_사용_파일_추가_방법(4)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_007_img_001.png)
+                    
+                    ![예전_사용_파일_추가_방법(5)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_007_img_002.png)
+
+*예전에 사용하던 데이터 파일 추가 방법
+
+
+1. 보기와 같이 (1) 추가하고 싶은 파일이 확인이 될 경우 추가 완료
+
+                    ![예전_사용_파일_추가_방법(6)](https://chatdocai.kctc.co.kr/document/img/%5BKCTC%5D_아웃룩_메일_계정_생성_매뉴얼/page_008_img_001.png)
+             
+
+
+감사합니다.

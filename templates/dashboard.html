@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI 대화 시스템</title>
+    <style>
+      body {
+        font-family: sans-serif;
+        padding: 2rem;
+        background-color: #f4f4f4;
+      }
+      #chat-section {
+        background: white;
+        padding: 1.5rem;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        max-width: 600px;
+        margin: auto;
+      }
+      button {
+        font-size: 1rem;
+        padding: 0.5rem 1rem;
+        margin-right: 0.5rem;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      #start-record { background-color: #4caf50; color: white; }
+      #stop-record { background-color: #f44336; color: white; }
+      p { margin-top: 1rem; }
+    </style>
+  </head>
+  <body>
+    <h1 style="text-align:center;">AI 자유 대화</h1>
+
+    <!-- 대화 UI -->
+    <div id="chat-section">
+      <button id="start-record">🎤 말하기 시작</button>
+      <button id="stop-record" disabled>🛑 멈추기</button>
+
+      <p><strong>사용자 입력:</strong> <span id="user-text"></span></p>
+      <p><strong>봇 응답:</strong> <span id="bot-text"></span></p>
+      <audio id="bot-audio" controls></audio>
+    </div>
+
+    <script>
+      const startRecordButton = document.getElementById("start-record");
+      const stopRecordButton = document.getElementById("stop-record");
+      const userTextSpan = document.getElementById("user-text");
+      const botTextSpan = document.getElementById("bot-text");
+      const botAudio = document.getElementById("bot-audio");
+
+      let recognition;
+      let finalTranscript = "";
+      let isStoppedManually = false;
+      let saveSTTTimer;
+
+      function startSpeechRecognition() {
+        isStoppedManually = false;
+        finalTranscript = "";
+        recognition = new webkitSpeechRecognition();
+        recognition.lang = "ko-KR";
+        recognition.interimResults = false;
+        recognition.continuous = true;
+
+        recognition.onstart = () => {
+          console.log("🎤 음성 인식 시작");
+          startRecordButton.disabled = true;
+          stopRecordButton.disabled = false;
+          userTextSpan.textContent = "";
+
+          saveSTTTimer = setInterval(() => {
+            console.log("⏳ 1분 경과: STT 데이터 자동 저장");
+            saveSTTPartial();
+          }, 60000);
+        };
+
+        recognition.onresult = (event) => {
+          const transcript = event.results[event.results.length - 1][0].transcript;
+          console.log("🎙️ 음성 인식 결과:", transcript);
+          finalTranscript += transcript + " ";
+          userTextSpan.textContent = finalTranscript;
+        };
+
+        recognition.onerror = (event) => {
+          console.error("❌ 음성 인식 오류:", event.error);
+          if (event.error === "network") {
+            recognition.stop();
+          }
+        };
+
+        recognition.onend = () => {
+          console.log("🛑 음성 인식 종료됨");
+          clearInterval(saveSTTTimer);
+
+          if (!isStoppedManually) {
+            startSpeechRecognition();
+          } else {
+            startRecordButton.disabled = false;
+            stopRecordButton.disabled = true;
+            sendToServer();
+          }
+        };
+
+        recognition.start();
+      }
+
+      async function saveSTTPartial() {
+        if (!finalTranscript.trim()) return;
+
+        const formData = new FormData();
+        formData.append("text", finalTranscript.trim());
+        formData.append("company", "nable");
+
+        try {
+          const response = await fetch("/mind/stt/save-stt-partial", {
+            method: "POST",
+            body: formData,
+          });
+          const data = await response.json();
+          console.log("✅ 자동 저장 응답:", data);
+          finalTranscript = "";
+        } catch (error) {
+          console.error("❌ STT 자동 저장 오류:", error);
+        }
+      }
+
+      function stopSpeechRecognition() {
+        if (recognition) {
+          isStoppedManually = true;
+          clearInterval(saveSTTTimer);
+          recognition.stop();
+        }
+      }
+
+      async function sendToServer() {
+        if (!finalTranscript.trim()) return;
+
+        const formData = new FormData();
+        formData.append("text", finalTranscript.trim());
+        formData.append("company", "nable");
+        formData.append("is_final", "yes");
+
+        try {
+          const response = await fetch("/mind/stt/compress-talk-stt", {
+            method: "POST",
+            body: formData,
+          });
+          const data = await response.json();
+          console.log("✅ 서버 응답:", data);
+
+          if (data.result) botTextSpan.textContent = data.result;
+          if (data.audio_file) {
+            const audioURL = data.audio_file.startsWith("http")
+              ? data.audio_file
+              : `http://localhost:3003${data.audio_file}`;
+            botAudio.src = audioURL;
+            botAudio.play();
+          }
+        } catch (error) {
+          console.error("❌ 서버 호출 오류:", error);
+          botTextSpan.textContent = "API 오류 발생!";
+        }
+
+        finalTranscript = "";
+      }
+
+      startRecordButton.onclick = startSpeechRecognition;
+      stopRecordButton.onclick = stopSpeechRecognition;
+    </script>
+  </body>
+</html>

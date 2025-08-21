@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>{% block title %}세지아{% endblock %}</title>
+
+  <!-- (1) 페이지별 추가 스타일을 이곳에 주입 -->
+  {% block contentCSS %}{% endblock %}
+</head>
+<body>
+
+  <!-- 헤더, 내비, 공통부분… -->
+
+  <!-- (2) 실제 컨텐츠 -->
+  {% block content %}{% endblock %}
+
+  <!-- 공통 스크립트들 (jQuery, Bootstrap 등) -->
+
+  <!-- (3) 페이지별 추가 스크립트를 이곳에 주입 -->
+  {% block contentScript %}{% endblock %}
+</body>
+</html>
