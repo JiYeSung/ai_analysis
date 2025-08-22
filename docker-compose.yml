@@ -18,6 +18,13 @@ services:
       - ./data:/app/data
       - ./logs:/app/logs
       - ./.env:/app/.env
+      - ./templates:/app/templates  # HTML 템플릿 실시간 반영
+      # 개발용: 코드 실시간 반영
+      - ./fastapi_ai_analytics_server.py:/app/fastapi_ai_analytics_server.py
+      - ./router:/app/router
+      - ./rag:/app/rag
+      - ./config:/app/config
+      - ./core:/app/core
     restart: unless-stopped
     networks:
       - ai-network

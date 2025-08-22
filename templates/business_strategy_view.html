@@ -596,20 +596,27 @@
         
         // 기업 이슈 결과 표시
         function displayCompanyIssues(data) {
+            // 간단한 카운터 방식
+            if (!window.issueResultCounter) {
+                window.issueResultCounter = 0;
+            }
+            const resultId = ++window.issueResultCounter;
+            
             let html = `
-                <h4>📰 ${escapeHTML(data.summary || '기업 이슈 분석 결과')}</h4>
-                <div class="issue-item" style="margin:10px 0 0 0;">
-                    <div><strong>🔍 통합 요약</strong></div>
-                    <div class="issue-summary">${escapeHTML(data.integrated_summary || '요약 정보가 없습니다.')}</div>
-                </div>
+                <div class="result-container-${resultId}">
+                    <h4>📰 ${escapeHTML(data.summary || '기업 이슈 분석 결과')}</h4>
+                    <div class="issue-item" style="margin:10px 0 0 0;">
+                        <div><strong>🔍 통합 요약</strong></div>
+                        <div class="issue-summary">${escapeHTML(data.integrated_summary || '요약 정보가 없습니다.')}</div>
+                    </div>
             `;
             if (data.issues && data.issues.length > 0) {
                 html += `<div class="issue-item" style="margin-top:10px;">
                     <div style="display:flex;align-items:center;gap:8px;justify-content:space-between;">
                         <strong>📋 주요 이슈 상세</strong>
-                        <button class="expand-btn" onclick="toggleIssuesDetail(this)">📖 더보기</button>
+                        <button onclick="simpleToggle(${resultId})" style="background:#667eea;color:white;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;">📖 더보기</button>
                     </div>
-                    <div id="issues-detail" class="hidden">`;
+                    <div id="details-${resultId}" class="hidden">`;
                 data.issues.forEach((issue, index) => {
                     html += `
                         <div class="issue-item">
@@ -643,6 +650,7 @@
                         <ul>${data.recommended_actions.map(action => `<li>${escapeHTML(action)}</li>`).join('')}</ul>
                     </div>`;
             }
+            html += `</div>`; // wrapper 닫기
             appendMessage('assistant', html);
         }
         
@@ -764,11 +772,6 @@
             }
         }
         
-        // 성공 메시지 표시
-        function showSuccess(message) {
-            document.getElementById('result').innerHTML = `<div class="success-message">✅ ${message}</div>`;
-        }
-        
         // 원시 응답 데이터 토글
         function toggleRawResponse(id, button) {
             const rawDiv = document.getElementById(`raw-response-${id}`);
@@ -782,30 +785,43 @@
             }
         }
 
-        // 이슈 상세 더보기/숨김 토글
-        function toggleIssuesDetail(expandBtn) {
-            const issuesDetailDiv = document.getElementById('issues-detail');
-
-            if (issuesDetailDiv.classList.contains('hidden')) {
-                issuesDetailDiv.classList.remove('hidden');
-                expandBtn.textContent = '📖 숨기기';
+        // 이슈 상세 더보기/숨기기 토글
+        function simpleToggle(id) {
+            const detailDiv = document.getElementById('details-' + id);
+            if (!detailDiv) {
+                return;
+            }
+            
+            const button = event.target;
+            if (detailDiv.style.display === 'none' || detailDiv.classList.contains('hidden')) {
+                detailDiv.classList.remove('hidden');
+                detailDiv.style.display = 'block';
+                button.textContent = '📖 숨기기';
             } else {
-                issuesDetailDiv.classList.add('hidden');
-                expandBtn.textContent = '📖 더보기';
+                detailDiv.classList.add('hidden');
+                detailDiv.style.display = 'none';
+                button.textContent = '📖 더보기';
             }
         }
 
-        // Enter 키로 전송 (한글 조합 중에는 무시)
+
+
+
+        // 페이지 로드 시 초기화
         document.addEventListener('DOMContentLoaded', () => {
+            // Enter 키로 전송 (한글 조합 중에는 무시)
             const input = document.getElementById('user_message');
-            if (!input) return;
-            input.addEventListener('keydown', (e) => {
-                if (e.isComposing || e.keyCode === 229) return; // IME 조합 중
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    sendUserMessage();
-                }
-            });
+            if (input) {
+                input.addEventListener('keydown', (e) => {
+                    if (e.isComposing || e.keyCode === 229) return; // IME 조합 중
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        sendUserMessage();
+                    }
+                });
+            }
+            
+            // Enter 키 이벤트 설정 완료
         });
     </script>
 </body>

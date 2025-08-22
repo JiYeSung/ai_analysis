@@ -1,0 +1,39 @@
+version: '3.8'
+
+services:
+  ai-analytics-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.fastapi
+    ports:
+      - "0.0.0.0:8001:8000"
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-text-embedding-3-small}
+      - NEWS_SIMILARITY_THRESHOLD=${NEWS_SIMILARITY_THRESHOLD:-0.7}
+      - NEWS_YEARS_BACK=${NEWS_YEARS_BACK:-2}
+      - USE_EMBED_DEDUP=${USE_EMBED_DEDUP:-true}
+    volumes:
+      # 데이터 및 로그 (기존)
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./.env:/app/.env
+      - ./templates:/app/templates
+      
+      # 개발용: 코드 실시간 반영
+      - ./fastapi_ai_analytics_server.py:/app/fastapi_ai_analytics_server.py
+      - ./router:/app/router
+      - ./rag:/app/rag
+      - ./config:/app/config
+      - ./core:/app/core
+      
+    # 개발용 핫 리로드 활성화
+    command: uvicorn fastapi_ai_analytics_server:app --host 0.0.0.0 --port 8000 --reload
+    restart: unless-stopped
+    networks:
+      - ai-network
+
+networks:
+  ai-network:
+    driver: bridge

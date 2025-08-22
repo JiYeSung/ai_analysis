@@ -1,10 +1,49 @@
 # fastapi_ai_analytics_server.py
+import subprocess
+import sys
+import os
+
+def install_requirements():
+    """requirements.txt의 패키지들을 자동으로 설치 (누락된 패키지만)"""
+    requirements_file = "requirements.txt"
+    if not os.path.exists(requirements_file):
+        print(f"[WARN] {requirements_file} 파일을 찾을 수 없습니다.")
+        return
+    
+    print(f"[INFO] {requirements_file} 파일을 찾았습니다. 의존성을 확인합니다...")
+    
+    # 필수 패키지들 체크
+    required_packages = ['fastapi', 'uvicorn', 'python-dotenv']
+    missing_packages = []
+    
+    for package in required_packages:
+        try:
+            __import__(package.replace('-', '_'))
+        except ImportError:
+            missing_packages.append(package)
+    
+    if missing_packages:
+        print(f"[INFO] 누락된 패키지 발견: {', '.join(missing_packages)}")
+        print("[INFO] requirements.txt의 모든 의존성을 설치합니다...")
+        try:
+            subprocess.check_call([
+                sys.executable, "-m", "pip", "install", "-r", requirements_file
+            ])
+            print("[INFO] 모든 의존성이 성공적으로 설치되었습니다.")
+        except subprocess.CalledProcessError as e:
+            print(f"[ERROR] 의존성 설치 중 오류가 발생했습니다: {e}")
+            sys.exit(1)
+    else:
+        print("[INFO] 모든 필수 의존성이 이미 설치되어 있습니다.")
+
+# 의존성 자동 설치 실행
+install_requirements()
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from dotenv import load_dotenv
-import os
 
 # --- env 로드 (최대한 이른 시점) ---
 load_dotenv(override=True)

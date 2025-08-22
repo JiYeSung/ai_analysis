@@ -22,7 +22,7 @@ from dateutil import parser as dtparser
 from urllib.parse import urlparse, quote_plus
 
 # ========= 설정 (여기만 바꾸면 됨) =========
-COMPANY = "삼성전자"  # ← 기본 회사명 (입력 없을 때만 사용)
+COMPANY = "SK하이닉스"  # ← 기본 회사명 (입력 없을 때만 사용)
 # FEEDS는 COMPANY 변수에 따라 동적으로 생성됩니다
 LANGUAGE = "ko"
 OUT_PATH = pathlib.Path("data/news_store.json")

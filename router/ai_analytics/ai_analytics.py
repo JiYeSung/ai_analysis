@@ -47,6 +47,7 @@ import re
 import re as _re_for_company
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 from openai import AsyncOpenAI
 import numpy as np
 import httpx
@@ -266,28 +267,120 @@ try:
 except Exception:
     pass  # 이미 실행 중인 경우 무시
 
+# ---- Pydantic 모델 정의 ----
+class UserInfoModel(BaseModel):
+    """사용자 정보 모델"""
+    my_name: str = Field(..., description="내 이름", example="김영업")
+    my_company: str = Field(..., description="내 회사명", example="삼성전자")
+    my_position: str = Field(..., description="내 직책", example="CTO")
+    my_industry: str = Field(..., description="내 회사 업종", example="반도체 생산")
+
+class TargetInfoModel(BaseModel):
+    """상대방 정보 모델"""
+    target_name: str = Field(..., description="상대방 이름", example="박매니저")
+    target_company: str = Field(..., description="상대방 회사명", example="SK하이닉스")
+    target_position: str = Field(..., description="상대방 직책", example="CTO")
+    target_industry: str = Field(..., description="상대방 회사 업종", example="반도체 생산")
+
+class CompanyIssuesRequest(UserInfoModel, TargetInfoModel):
+    """기업 이슈 분석 요청 모델"""
+    
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "my_name": "김영업",
+                "my_company": "삼성전자",
+                "my_position": "CTO",
+                "my_industry": "반도체 생산",
+                "target_name": "박매니저",
+                "target_company": "SK하이닉스",
+                "target_position": "CTO",
+                "target_industry": "반도체 생산"
+            }
+        }
+
+class ChatbotTemplatedRequest(UserInfoModel, TargetInfoModel):
+    """템플릿 챗봇 요청 모델"""
+    prompt_type: int = Field(..., description="프롬프트 타입 (1: 관계구축, 2: 거래전략, 3: 전략분석)", example=1)
+    
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "prompt_type": 1,
+                "my_name": "김영업",
+                "my_company": "삼성전자",
+                "my_position": "CTO",
+                "my_industry": "반도체 생산",
+                "target_name": "박매니저",
+                "target_company": "SK하이닉스",
+                "target_position": "CTO",
+                "target_industry": "반도체 생산"
+            }
+        }
+
+class ChatbotFreeRequest(UserInfoModel):
+    """자유 챗봇 요청 모델"""
+    target_company: str = Field(..., description="상대방 회사명 (필수)", example="SK하이닉스")
+    target_name: str = Field("", description="상대방 이름 (선택)", example="박매니저")
+    target_position: str = Field("", description="상대방 직책 (선택)", example="CTO")
+    target_industry: str = Field("", description="상대방 회사 업종 (선택)", example="반도체 생산")
+    user_message: str = Field(..., description="자유 질문 메시지", example="SK하이닉스 최근 이슈 알려줘")
+    
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "my_name": "김영업",
+                "my_company": "삼성전자",
+                "my_position": "CTO",
+                "my_industry": "반도체 생산",
+                "target_company": "SK하이닉스",
+                "target_name": "박매니저",
+                "target_position": "CTO",
+                "target_industry": "반도체 생산",
+                "user_message": "SK하이닉스 최근 이슈 알려줘"
+            }
+        }
+
+# ---- 응답 모델 정의 ----
+class IssueModel(BaseModel):
+    """개별 이슈 모델"""
+    title: str = Field(..., description="이슈 제목")
+    summary: str = Field(..., description="이슈 요약")
+    impact: str = Field(..., description="영향도 (높음/중간/낮음)")
+    published_date: str = Field(..., description="발행일")
+    business_opportunity: str = Field(..., description="비즈니스 기회")
+    risk_assessment: str = Field(..., description="리스크 평가")
+    source: str = Field(..., description="출처")
+    url: str = Field(..., description="링크")
+
+class CompanyIssuesResponse(BaseModel):
+    """기업 이슈 분석 응답 모델"""
+    success: bool = Field(..., description="성공 여부")
+    data: dict = Field(..., description="분석 결과 데이터")
+    timestamp: str = Field(..., description="응답 시간")
+
+class ChatbotResponse(BaseModel):
+    """챗봇 응답 모델"""
+    success: bool = Field(..., description="성공 여부")
+    data: dict = Field(..., description="챗봇 응답 데이터")
+    timestamp: str = Field(..., description="응답 시간")
+
 # 라우터 인스턴스
 router = APIRouter(prefix="/business-strategy", tags=["business-strategy"])
 # ---- 분리된 챗봇 엔드포인트 ----
-@router.post("/chatbot/free")
-async def api_get_chatbot_response_free(payload: Dict[str, Any]):
+@router.post("/chatbot/free", summary="자유 챗봇", description="사용자 질문에 대해 뉴스 기반으로 자유형 답변을 제공합니다.", response_model=ChatbotResponse)
+async def api_get_chatbot_response_free(request: ChatbotFreeRequest) -> ChatbotResponse:
     try:
-        my_name = payload.get('my_name')
-        my_company = payload.get('my_company')
-        my_position = payload.get('my_position')
-        my_industry = payload.get('my_industry')
-        target_name = payload.get('target_name', '')
-        target_company = payload.get('target_company', '')
-        target_position = payload.get('target_position', '')
-        target_industry = payload.get('target_industry', '')
-        user_message = payload.get('user_message')
-        
-        # 필수값 검증
-        if not my_name or not my_company:
-            raise HTTPException(status_code=400, detail="my_name과 my_company는 필수입니다.")
-
-        if not target_company:
-            raise HTTPException(status_code=400, detail="상대방 회사명이 필요합니다.")
+        # Pydantic 모델에서 자동으로 검증됨
+        my_name = request.my_name
+        my_company = request.my_company
+        my_position = request.my_position
+        my_industry = request.my_industry
+        target_name = request.target_name
+        target_company = request.target_company
+        target_position = request.target_position
+        target_industry = request.target_industry
+        user_message = request.user_message
 
         # 자유모드에서도 임베딩 기반 관련성 게이트 적용(문자열 규칙 없이 임베딩만 사용)
 
@@ -323,28 +416,19 @@ async def api_get_chatbot_response_free(payload: Dict[str, Any]):
         raise HTTPException(status_code=500, detail=f"자유채팅 응답 생성 실패: {str(e)}")
 
 
-@router.post("/chatbot/templated")
-async def api_get_chatbot_response_templated(payload: Dict[str, Any]):
+@router.post("/chatbot/templated", summary="템플릿 챗봇", description="프롬프트 타입에 따라 관계구축, 거래전략, 전략분석 답변을 제공합니다.", response_model=ChatbotResponse)
+async def api_get_chatbot_response_templated(request: ChatbotTemplatedRequest) -> ChatbotResponse:
     try:
-        prompt_type = payload.get('prompt_type')
-        if prompt_type is None:
-            raise HTTPException(status_code=400, detail="prompt_type이 필요합니다 (1/2/3).")
-        my_name = payload.get('my_name')
-        my_company = payload.get('my_company')
-        my_position = payload.get('my_position')
-        my_industry = payload.get('my_industry')
-        
-        # 필수값 검증
-        if not my_name or not my_company:
-            raise HTTPException(status_code=400, detail="my_name과 my_company는 필수입니다.")
-        target_name = payload.get('target_name')
-        target_company = payload.get('target_company')
-        target_position = payload.get('target_position')
-        target_industry = payload.get('target_industry')
-        
-        # target 정보도 필수값 검증
-        if not target_name or not target_company:
-            raise HTTPException(status_code=400, detail="target_name과 target_company는 필수입니다.")
+        # Pydantic 모델에서 자동으로 검증됨
+        prompt_type = request.prompt_type
+        my_name = request.my_name
+        my_company = request.my_company
+        my_position = request.my_position
+        my_industry = request.my_industry
+        target_name = request.target_name
+        target_company = request.target_company
+        target_position = request.target_position
+        target_industry = request.target_industry
 
         result = await get_chatbot_response(
             prompt_type=prompt_type,
@@ -2315,27 +2399,19 @@ async def get_free_mode_cached_answer(
             "recommendations": [],
             "performance_metrics": {"error": str(e)}
         }
-@router.post("/company-issues")
-async def api_get_company_issues(payload: Dict[str, Any]):
+@router.post("/company-issues", summary="기업 이슈 분석", description="상대방 회사의 최신 이슈를 분석하여 미팅 준비용 정보를 제공합니다.", response_model=CompanyIssuesResponse)
+async def api_get_company_issues(request: CompanyIssuesRequest) -> CompanyIssuesResponse:
     """기업 이슈 요약 API"""
     try:
-        # 필수값 설정
-        my_name = payload.get('my_name')
-        my_company = payload.get('my_company')
-        my_position = payload.get('my_position')
-        my_industry = payload.get('my_industry')
-        
-        # 필수값 검증
-        if not my_name or not my_company:
-            raise HTTPException(status_code=400, detail="my_name과 my_company는 필수입니다.")
-        target_name = payload.get('target_name')
-        target_company = payload.get('target_company')
-        target_position = payload.get('target_position')
-        target_industry = payload.get('target_industry')
-        
-        # target 정보도 필수값 검증
-        if not target_name or not target_company:
-            raise HTTPException(status_code=400, detail="target_name과 target_company는 필수입니다.")
+        # Pydantic 모델에서 자동으로 검증됨
+        my_name = request.my_name
+        my_company = request.my_company
+        my_position = request.my_position
+        my_industry = request.my_industry
+        target_name = request.target_name
+        target_company = request.target_company
+        target_position = request.target_position
+        target_industry = request.target_industry
         
         result = await get_company_issues(
             my_name, my_company, my_position, my_industry,

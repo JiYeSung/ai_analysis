@@ -1,5 +1,6 @@
 # FastAPI and web server
-fastapi>=0.116.0
+fastapi>=0.115.0,<0.116.0
+starlette>=0.37.2,<0.40.0
 uvicorn>=0.35.0
 python-dotenv>=1.0.0
 
@@ -41,3 +42,50 @@ black>=23.0.0
 
 # Template engine
 jinja2>=3.0.0
+
+# Flask and related (for legacy components)
+flask>=3.0.0
+flask-cors>=5.0.0
+flask-limiter>=3.10.0
+flask-swagger-ui>=4.11.1
+werkzeug>=3.0.0
+
+# Authentication and JWT
+pyjwt>=2.10.0
+
+# System monitoring
+psutil>=6.0.0
+
+# Redis client
+redis>=5.0.0
+
+# JSON processing
+json5>=0.9.0
+
+# Excel processing
+openpyxl>=3.1.0
+
+# Audio processing
+pydub>=0.25.0
+
+# Database connectors
+mysql-connector-python>=9.0.0
+psycopg2>=2.9.0
+
+# AWS SDK
+boto3>=1.40.0
+
+# HTTP client (async)
+aiohttp>=3.9.0
+
+# AI/ML frameworks (optional - only if used)
+torch>=2.0.0
+transformers>=4.30.0
+
+# LangChain (if used)
+langchain-core>=0.3.0
+langchain-openai>=0.2.0
+langchain-community>=0.3.0
+
+# Google Cloud
+google-cloud-storage>=3.0.0
