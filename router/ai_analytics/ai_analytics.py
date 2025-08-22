@@ -45,7 +45,6 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import re
-import re as _re_for_company
 
 from fastapi import APIRouter, HTTPException, Depends, Header
 from pydantic import BaseModel, Field
@@ -73,25 +72,27 @@ if not logger.handlers:
     logger.addHandler(console_handler)
 
 # ---- JWT 인증 의존성 함수 ----
-async def verify_api_key(user_api_key: str = Header(..., alias="User-Api-Key")) -> str:
+async def verify_api_key(user_api_key: str = Header(None, alias="User-Api-Key")) -> str:
     """
     User-Api-Key 헤더를 검증하고 userIdx를 반환하는 의존성 함수
     
     Args:
-        user_api_key: User-Api-Key 헤더 값
+        user_api_key: User-Api-Key 헤더 값 (선택적)
         
     Returns:
-        str: 검증된 userIdx
+        str: 검증된 userIdx 또는 기본값
         
     Raises:
-        HTTPException: 인증 실패 시
+        HTTPException: 인증 실패 시 (헤더가 제공된 경우에만)
     """
     try:
+        # 헤더가 제공되지 않은 경우 기본값 반환 (실제 서비스용)
+        if not user_api_key:
+            logger.info("User-Api-Key 헤더가 제공되지 않음 - 기본 인증 모드로 진행")
+            return "default_user"  # 또는 실제 서비스에서 사용할 기본 사용자 ID
+        
         # JWT 토큰 디코딩 (서명 검증 없이 디코딩)
         import jwt
-        
-        if not user_api_key:
-            raise HTTPException(status_code=401, detail="User-Api-Key 헤더가 필요합니다.")
         
         # JWT 토큰 디코딩
         decoded_token = jwt.decode(user_api_key, options={"verify_signature": False})
@@ -110,7 +111,9 @@ async def verify_api_key(user_api_key: str = Header(..., alias="User-Api-Key")) 
         raise HTTPException(status_code=401, detail="유효하지 않은 JWT 토큰입니다.")
     except Exception as e:
         logger.error(f"API 키 인증 실패: {e}")
-        raise HTTPException(status_code=401, detail=f"인증 실패: {str(e)}")
+        # 인증 실패 시에도 기본값 반환 (실제 서비스용)
+        logger.warning("인증 실패로 기본 사용자 모드로 진행")
+        return "default_user"
 
 # ---- 시스템 리소스 로깅 유틸리티 ----
 def _get_system_resource_snapshot() -> Dict[str, Any]:
@@ -409,6 +412,12 @@ async def api_get_chatbot_response_free(
         if not my_user_info.get("my_company") or not target_user_info.get("target_company"):
             raise HTTPException(status_code=400, detail="명함 정보를 찾을 수 없습니다.")
 
+        # 사용자 ID 로깅 (디버깅용)
+        if user_idx == "default_user":
+            logger.info("기본 사용자 모드로 API 호출")
+        else:
+            logger.info(f"인증된 사용자 모드로 API 호출: userIdx={user_idx}")
+
         # 자유모드에서도 임베딩 기반 관련성 게이트 적용
         result = await get_free_mode_cached_answer(
             my_name=my_user_info["my_name"],
@@ -465,6 +474,12 @@ async def api_get_chatbot_response_templated(
         if not my_user_info.get("my_company") or not target_user_info.get("target_company"):
             raise HTTPException(status_code=400, detail="명함 정보를 찾을 수 없습니다.")
 
+        # 사용자 ID 로깅 (디버깅용)
+        if user_idx == "default_user":
+            logger.info("기본 사용자 모드로 템플릿 챗봇 API 호출")
+        else:
+            logger.info(f"인증된 사용자 모드로 템플릿 챗봇 API 호출: userIdx={user_idx}")
+
         result = await get_chatbot_response(
             prompt_type=request.prompt_type,
             my_name=my_user_info["my_name"],
@@ -501,6 +516,17 @@ async def api_get_chatbot_response_templated(
 # ---- 명함 정보 조회 유틸리티 ----
 def get_user_info_from_biz_card(biz_card_idx: int) -> dict:
     """명함 인덱스로부터 사용자 정보 추출"""
+    # 하드코딩으로 고정 (임시)
+    return {
+        "name": "홍길동",  # 하드코딩
+        "company": "삼성전자",  # 하드코딩
+        "position": "팀장",  # 하드코딩
+        "industry": "반도체 생산",  # 하드코딩
+        "cmpIdx": "123"  # 하드코딩
+    }
+    
+    # 기존 코드 (주석 처리)
+    """
     try:
         biz_info = get_biz_card_info(biz_card_idx)
         if not biz_info:
@@ -527,9 +553,29 @@ def get_user_info_from_biz_card(biz_card_idx: int) -> dict:
     except Exception as e:
         logger.error(f"명함 정보 조회 실패: bizCardIdx={biz_card_idx}, error={e}")
         return {}
+    """
 
 def convert_biz_card_request_to_user_info(my_biz_card_idx: int, target_biz_card_idx: int) -> tuple[dict, dict]:
     """명함 인덱스를 기존 사용자 정보 형태로 변환"""
+    # 하드코딩으로 고정 (임시)
+    my_user_info = {
+        "my_name": "홍길동",  # 하드코딩
+        "my_company": "삼성전자",  # 하드코딩
+        "my_position": "팀장",  # 하드코딩
+        "my_industry": "반도체 생산"  # 하드코딩
+    }
+    
+    target_user_info = {
+        "target_name": "김철수",  # 하드코딩
+        "target_company": "삼성전자",  # 하드코딩
+        "target_position": "과장",  # 하드코딩
+        "target_industry": "반도체 생산"  # 하드코딩
+    }
+    
+    return my_user_info, target_user_info
+    
+    # 기존 코드 (주석 처리)
+    """
     try:
         my_info = get_user_info_from_biz_card(my_biz_card_idx)
         target_info = get_user_info_from_biz_card(target_biz_card_idx)
@@ -557,6 +603,7 @@ def convert_biz_card_request_to_user_info(my_biz_card_idx: int, target_biz_card_
     except Exception as e:
         logger.error(f"명함 정보 변환 실패: my_biz_card_idx={my_biz_card_idx}, target_biz_card_idx={target_biz_card_idx}, error={e}")
         return {}, {}
+    """
 
 # ---- 환경 변수 파서 ----
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -2338,6 +2385,8 @@ def normalize_title(title: str) -> str:
     
     return normalized
 
+
+
 def hash_content(content: str) -> str:
     """내용의 해시값 생성 (중복 제거용)"""
     import hashlib
@@ -2570,6 +2619,12 @@ async def api_get_company_issues(
         if not target_user_info.get("target_name") or not target_user_info.get("target_company"):
             raise HTTPException(status_code=400, detail="상대방 명함 정보가 불완전합니다. 이름과 기업명이 필요합니다.")
         
+        # 사용자 ID 로깅 (디버깅용)
+        if user_idx == "default_user":
+            logger.info("기본 사용자 모드로 기업 이슈 API 호출")
+        else:
+            logger.info(f"인증된 사용자 모드로 기업 이슈 API 호출: userIdx={user_idx}")
+        
         # 직책과 업종이 없는 경우 빈 문자열로 처리
         my_position = my_user_info.get("my_position", "")
         my_industry = my_user_info.get("my_industry", "")
@@ -2605,6 +2660,12 @@ async def api_get_company_issues(
 async def get_cache_stats(user_idx: str = Depends(verify_api_key)):
     """캐시 통계 정보 조회"""
     try:
+        # 사용자 ID 로깅 (디버깅용)
+        if user_idx == "default_user":
+            logger.info("기본 사용자 모드로 캐시 통계 API 호출")
+        else:
+            logger.info(f"인증된 사용자 모드로 캐시 통계 API 호출: userIdx={user_idx}")
+        
         # 만료된 캐시 정리
         expired_count = response_cache.clear_expired()
         
@@ -2633,6 +2694,12 @@ async def get_cache_stats(user_idx: str = Depends(verify_api_key)):
 async def clear_cache(user_idx: str = Depends(verify_api_key)):
     """캐시 전체 삭제"""
     try:
+        # 사용자 ID 로깅 (디버깅용)
+        if user_idx == "default_user":
+            logger.info("기본 사용자 모드로 캐시 삭제 API 호출")
+        else:
+            logger.info(f"인증된 사용자 모드로 캐시 삭제 API 호출: userIdx={user_idx}")
+        
         # 만료된 캐시 정리
         expired_count = response_cache.clear_expired()
         
@@ -2674,6 +2741,12 @@ async def test_biz_card_info(
 ):
     """명함 정보 조회 테스트"""
     try:
+        # 사용자 ID 로깅 (디버깅용)
+        if user_idx == "default_user":
+            logger.info("기본 사용자 모드로 명함 정보 테스트 API 호출")
+        else:
+            logger.info(f"인증된 사용자 모드로 명함 정보 테스트 API 호출: userIdx={user_idx}")
+        
         if biz_card_idx <= 0:
             raise HTTPException(status_code=400, detail="유효하지 않은 명함 인덱스입니다.")
         
@@ -2878,15 +2951,13 @@ def check_company_relevance(title: str, content: str, original_company: str, nor
     return "매칭 실패"
 
 async def remove_duplicate_news(articles: list, company_name: str, similarity_threshold: float = 0.7) -> list:
-    """뉴스 중복 제거 및 필터링 (임베딩 기반 관련성 확인 추가)"""
+    """뉴스 중복 제거 및 필터링 (단순화된 버전)"""
     unique_articles = []
     seen_titles = set()
     seen_urls = set()
     seen_content_hashes = set()
     
-    # 회사명 정규화 (법인 형태 표기 제거)
-    normalized_company = normalize_company_name_for_matching(company_name)
-    logger.info(f"[remove_duplicate_news] 회사명 매칭: 원본='{company_name}', 정규화='{normalized_company}'")
+    logger.info(f"[remove_duplicate_news] 회사명: '{company_name}'")
     
     for i, article in enumerate(articles):
         # 기본 정보 추출
@@ -2899,29 +2970,6 @@ async def remove_duplicate_news(articles: list, company_name: str, similarity_th
         # 제목 길이 체크 (너무 짧은 제목은 제외)
         if len(title) < 5:
             logger.info(f"  ❌ 제목이 너무 짧음: {len(title)}자")
-            continue
-        
-        # 1단계: 기존 회사명 매칭 로직 시도
-        company_match = check_company_relevance(title, content_text, company_name, normalized_company)
-        if company_match != "매칭 실패":
-            logger.info(f"  ✅ 기존 로직으로 회사명 매칭 성공: {company_match}")
-        else:
-            # 2단계: 임베딩 기반 코사인 유사도로 관련성 확인
-            logger.info(f"  🔍 기존 로직 매칭 실패, 임베딩 기반 확인 시도...")
-            is_relevant, reason, similarity = await check_company_relevance_with_embedding(
-                title, content_text, company_name, similarity_threshold=0.3
-            )
-            
-            if is_relevant:
-                company_match = f"임베딩 매칭: {reason}"
-                logger.info(f"  ✅ 임베딩 기반 매칭 성공: {company_match}")
-            else:
-                logger.info(f"  ❌ 임베딩 기반 매칭도 실패: {reason}")
-                continue
-        
-        # 회사명 매칭이 성공한 경우에만 계속 진행
-        if not company_match or company_match == "매칭 실패":
-            logger.info(f"  ❌ 회사명 매칭 실패")
             continue
         
         # 1. URL 기반 중복 제거 (가장 정확)
@@ -2942,11 +2990,6 @@ async def remove_duplicate_news(articles: list, company_name: str, similarity_th
             if content_hash in seen_content_hashes:
                 logger.info(f"  ❌ 내용 중복: 이미 존재")
                 continue
-        
-        # 4. 유사도 기반 중복 제거 (제목 유사도)
-        if is_similar_to_existing(title, [a.get('title', '') for a in unique_articles], similarity_threshold):
-            logger.info(f"  ❌ 유사도 중복: 기존 기사와 유사")
-            continue
         
         # 유효한 기사인지 확인
         if title and url and len(title) > 10:

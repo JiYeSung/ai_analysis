@@ -313,16 +313,31 @@ def remove_title_from_content(title: str, content: str) -> str:
     if not title or not content or len(title) < 5:
         return content
     
+    # Google News RSS 특성: 제목과 내용이 거의 동일한 경우
+    if len(content) <= len(title) * 1.2:  # 내용이 제목보다 20% 이내로 길면 거의 동일한 것으로 간주
+        # 제목에서 언론사명만 제거하고 반환
+        clean_title = title
+        separators = [" - ", " | ", " |", " -", "…", "…", "..."]
+        for sep in separators:
+            if sep in clean_title:
+                clean_title = clean_title.split(sep)[0].strip()
+                break
+        return clean_title
+    
     # 제목을 여러 부분으로 분리
     title_parts = []
     
-    # 1. 언론사명 제거된 제목
+    # 1. 언론사명 제거된 제목 (여러 패턴 시도)
     clean_title = title
-    if " - " in title:
-        clean_title = title.split(" - ")[0].strip()
-        title_parts.append(clean_title)
-    else:
-        title_parts.append(clean_title)
+    
+    # 다양한 구분자 패턴 처리
+    separators = [" - ", " | ", " |", " -", "…", "…", "..."]
+    for sep in separators:
+        if sep in clean_title:
+            clean_title = clean_title.split(sep)[0].strip()
+            break
+    
+    title_parts.append(clean_title)
     
     # 2. 제목을 문장 단위로 분리
     sentences = re.split(r'[.!?]', clean_title)
@@ -334,8 +349,15 @@ def remove_title_from_content(title: str, content: str) -> str:
     # 3. 제목을 단어 단위로 분리 (긴 단어들만)
     words = clean_title.split()
     for word in words:
-        if len(word) > 8:  # 8글자 이상의 긴 단어만
+        if len(word) > 6:  # 6글자 이상의 긴 단어만
             title_parts.append(word)
+    
+    # 4. 제목의 연속된 부분들도 추가 (슬라이딩 윈도우 방식)
+    if len(clean_title) > 10:
+        for i in range(0, len(clean_title) - 9, 3):  # 3글자씩 이동하며 10글자 이상 부분 추출
+            part = clean_title[i:i+15]
+            if len(part) >= 10:
+                title_parts.append(part)
     
     # 중복 제거 및 정렬 (긴 것부터)
     title_parts = list(set(title_parts))
@@ -345,13 +367,13 @@ def remove_title_from_content(title: str, content: str) -> str:
     cleaned_content = content
     
     for part in title_parts:
-        if part in cleaned_content:
-            # 제목 부분을 제거하되, 문맥을 유지
-            # 문장 시작이나 끝에 있는 경우만 제거
+        if part in cleaned_content and len(part) > 5:
+            # 더 유연한 패턴으로 제거
             patterns = [
-                f"^{part}\\s*[.!?]?",  # 문장 시작
-                f"\\s+{part}\\s*[.!?]?",  # 문장 중간
-                f"\\s+{part}$",  # 문장 끝
+                f"^{re.escape(part)}\\s*[.!?]?",  # 문장 시작
+                f"\\s+{re.escape(part)}\\s*[.!?]?",  # 문장 중간
+                f"\\s+{re.escape(part)}$",  # 문장 끝
+                f"^{re.escape(part)}$",  # 전체 내용이 제목과 동일한 경우
             ]
             
             for pattern in patterns:
@@ -361,7 +383,7 @@ def remove_title_from_content(title: str, content: str) -> str:
     cleaned_content = re.sub(r'\s+', ' ', cleaned_content).strip()
     
     # 제거 후 내용이 너무 짧아지지 않았는지 확인
-    if len(cleaned_content) > len(content) * 0.6:  # 60% 이상 유지
+    if len(cleaned_content) > len(content) * 0.5:  # 50% 이상 유지
         return cleaned_content
     
     return content

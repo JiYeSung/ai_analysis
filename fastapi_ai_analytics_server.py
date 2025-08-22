@@ -113,7 +113,7 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
 # --- 라우터 등록 ---
-app.include_router(business_strategy_router)   # /ai-analytics/*
+app.include_router(business_strategy_router)   # /business-strategy/* (라우터 내부에서 이미 prefix 설정됨)
 
 # --- 커스텀 스웨거 UI (인증 필요) ---
 @app.get("/docs", include_in_schema=False)
