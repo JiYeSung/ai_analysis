@@ -9,7 +9,16 @@
         "summary", "issues", "integrated_summary", "market_trends", "recommended_actions", "performance_metrics"
       ]
     },
-    "/business-strategy/chatbot": {
+    "/business-strategy/chatbot/free": {
+      "method": "POST",
+      "response_keys": [
+        "success", "data", "raw_response", "timestamp"
+      ],
+      "data_keys": [
+        "answer", "key_points", "recommendations", "performance_metrics"
+      ]
+    },
+    "/business-strategy/chatbot/templated": {
       "method": "POST",
       "response_keys": [
         "success", "data", "raw_response", "timestamp"

@@ -1,0 +1,27 @@
+version: '3.8'
+
+services:
+  ai-analytics-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.fastapi
+    ports:
+      - "0.0.0.0:8001:8000"  # 모든 네트워크 인터페이스에서 접근 가능 (8001번 포트로 노출)
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-text-embedding-3-small}
+      - NEWS_SIMILARITY_THRESHOLD=${NEWS_SIMILARITY_THRESHOLD:-0.7}
+      - NEWS_YEARS_BACK=${NEWS_YEARS_BACK:-2}
+      - USE_EMBED_DEDUP=${USE_EMBED_DEDUP:-true}
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./.env:/app/.env
+    restart: unless-stopped
+    networks:
+      - ai-network
+
+networks:
+  ai-network:
+    driver: bridge

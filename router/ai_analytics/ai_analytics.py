@@ -15,15 +15,13 @@ Business Strategy Router - GPT-4o-mini 최적화 버전 (성능 개선)
 환경변수:
 - OPENAI_API_KEY : OpenAI API 키 (필수)
 - OPENAI_MODEL   : gpt-4o-mini (고정, 비용 효율적)
-- NEWS_API_KEY   : NewsAPI 키 (선택, 실제 뉴스 수집용)
 - NEWS_SIMILARITY_THRESHOLD : 유사도 임계값 (선택, 기본값: 0.3)
 - NEWS_YEARS_BACK : 뉴스 수집 기간 (선택, 기본값: 3개월)
 
 **중요**: 
 1. GPT-4o-mini 모델만 사용하여 비용을 최적화합니다
-2. 뉴스 수집은 NewsAPI와 RSS 피드를 통해 수행합니다
+2. 뉴스 수집은 RSS 피드로만 수행합니다 (NewsAPI 미사용)
 3. 웹 검색 기능은 사용하지 않아 토큰을 절약합니다
-4. NewsAPI는 https://newsapi.org 에서 무료로 키를 발급받을 수 있습니다
 5. 중복 제거: 제목, URL, 내용 해시, 유사도 기반으로 중복 기사 자동 제거
 6. 점진적 수집: 3개 기사 달성 시 즉시 수집 중단하여 효율성 극대화
 7. 유사도 조정: NEWS_SIMILARITY_THRESHOLD로 중복 제거 강도 조절 (0.3=엄격, 0.7=관대)
@@ -51,13 +49,9 @@ import re as _re_for_company
 from fastapi import APIRouter, HTTPException
 from openai import AsyncOpenAI
 import numpy as np
+import httpx
 from rag.simple import (
-    keyword_search_company_jsonl,
-    mmr_diversify,
-    neighbor_window,
     apply_token_budget,
-    backfill_and_ingest,
-    gate_relevance,
 )
 
 # 로거 설정
@@ -72,146 +66,7 @@ if not logger.handlers:
     console_handler.setFormatter(formatter)
     logger.addHandler(console_handler)
 
-# ---- 내부 소스 인덱스 (FAISS 대체: Numpy 코사인, 소규모용) ----
-_internal_index_cache: Dict[str, Dict[str, Any]] = {}
 
-def _slugify_company(name: str) -> str:
-    s = (name or '').strip().lower()
-    s = re.sub(r"[^\w\d가-힣]+", "-", s)
-    s = re.sub(r"-+", "-", s).strip('-')
-    return s or "unknown"
-
-def _iter_txt_files(base_dir: str) -> List[str]:
-    paths: List[str] = []
-    try:
-        for root, _dirs, files in os.walk(base_dir):
-            for f in files:
-                if f.lower().endswith('.txt'):
-                    paths.append(os.path.join(root, f))
-    except Exception:
-        pass
-    return paths
-
-def _read_text(path: str) -> str:
-    """텍스트 파일을 여러 인코딩으로 시도하여 읽는다 (utf-8 → utf-8-sig → cp949)."""
-    for enc in ("utf-8", "utf-8-sig", "cp949"):
-        try:
-            with open(path, 'r', encoding=enc) as rf:
-                return rf.read()
-        except Exception:
-            continue
-    return ''
-
-def _chunk_text(text: str, max_len: int = 800) -> List[str]:
-    text = (text or '').strip()
-    if not text:
-        return []
-    chunks: List[str] = []
-    start = 0
-    while start < len(text):
-        end = start + max_len
-        chunk = text[start:end]
-        chunks.append(chunk)
-        start = end
-    return chunks
-
-async def _build_internal_index(company_name: str) -> Optional[Dict[str, Any]]:
-    base = os.path.join('data', 'internal_docs', _slugify_company(company_name))
-    if not os.path.isdir(base):
-        return None
-    files = _iter_txt_files(base)
-    if not files:
-        return None
-    # 변경 감지 키: 파일 경로+mtime
-    sig_parts: List[Tuple[str, float]] = []
-    for p in files:
-        try:
-            sig_parts.append((p, os.path.getmtime(p)))
-        except Exception:
-            sig_parts.append((p, 0.0))
-    signature = hashlib.md5(json.dumps(sig_parts).encode('utf-8')).hexdigest()
-    cached = _internal_index_cache.get(company_name)
-    if cached and cached.get('signature') == signature:
-        return cached
-    # 빌드
-    docs: List[Dict[str, Any]] = []
-    corpus_chunks: List[str] = []
-    for path in files:
-        txt = _read_text(path)
-        if not txt:
-            continue
-        chunks = _chunk_text(txt, max_len=800)
-        for i, ch in enumerate(chunks):
-            docs.append({
-                'title': os.path.basename(path) if i == 0 else f"{os.path.basename(path)} (part {i+1})",
-                'summary': ch[:300],
-                'path': path,
-                'date': '',
-                'source': 'Internal'
-            })
-            corpus_chunks.append(ch)
-    if not corpus_chunks:
-        return None
-    embeddings = await _embed_texts(corpus_chunks)
-    mat = np.array(embeddings, dtype=np.float32)
-    norm = np.linalg.norm(mat, axis=1, keepdims=True) + 1e-8
-    mat = mat / norm
-    index = {
-        'signature': signature,
-        'matrix': mat,
-        'docs': docs,
-    }
-    _internal_index_cache[company_name] = index
-    return index
-
-async def query_internal_sources(
-    *,
-    target_company: str,
-    my_company: str,
-    my_position: str,
-    my_industry: str,
-    target_position: str,
-    target_industry: str,
-    prompt_type: int,
-    timeout_ms: int = 800,
-    user_message: Optional[str] = None,
-) -> list[dict]:
-    """내부 문서(RAG) 검색: data/internal_docs/<company_slug>/*.txt
-    - 소규모 환경: Numpy 코사인 Top-K
-    - 코퍼스 없으면 빈 리스트(폴백)
-    """
-    try:
-        idx = await asyncio.wait_for(_build_internal_index(target_company), timeout=timeout_ms / 1000)
-    except Exception:
-        idx = None
-    if not idx:
-        return []
-    # 쿼리 텍스트 구성
-    query_text = (user_message or '').strip()
-    if not query_text:
-        # 자유입력이 없을 때는 메타 기반 간단 쿼리
-        hints = ', '.join(PROMPT_TYPE_HINTS.get(prompt_type, []))
-        query_text = f"{target_company} {target_industry} {hints}"
-    q_embed = await _embed_texts([query_text])
-    if not q_embed:
-        return []
-    q = np.array(q_embed[0], dtype=np.float32)
-    q = q / (np.linalg.norm(q) + 1e-8)
-    mat = idx['matrix']
-    sims = mat @ q
-    top_k = int(os.getenv('INTERNAL_TOP_K', '3'))
-    top_idx = np.argsort(-sims)[:top_k]
-    results: List[dict] = []
-    for i in top_idx:
-        doc = idx['docs'][int(i)]
-        results.append({
-            'title': doc['title'],
-            'summary': doc['summary'],
-            'url': doc.get('path', ''),
-            'date': doc.get('date', ''),
-            'source': doc.get('source', 'Internal')
-        })
-    return results
 
 # ---- 시스템 리소스 로깅 유틸리티 ----
 def _get_system_resource_snapshot() -> Dict[str, Any]:
@@ -288,7 +143,13 @@ class ResponseCache:
         param_string = f"{function_name}:{json.dumps(sorted_params, sort_keys=True)}"
         
         # SHA-256 해시 생성
-        return hashlib.sha256(param_string.encode('utf-8')).hexdigest()
+        cache_key = hashlib.sha256(param_string.encode('utf-8')).hexdigest()
+        
+        # 디버깅을 위한 파라미터 요약 로그
+        param_summary = {k: str(v)[:20] + "..." if len(str(v)) > 20 else str(v) for k, v in kwargs.items()}
+        logger.debug(f"캐시 키 생성: {function_name}, 파라미터: {param_summary}, 키: {cache_key[:8]}...")
+        
+        return cache_key
     
     def get(self, function_name: str, **kwargs) -> Optional[Dict[str, Any]]:
         """캐시된 응답 조회"""
@@ -300,14 +161,16 @@ class ResponseCache:
             
             # TTL 확인
             if current_time - cached_data['timestamp'] < self.ttl_seconds:
-                logger.info(f"캐시 히트: {function_name} (TTL: {self.ttl_seconds}초)")
+                age_seconds = current_time - cached_data['timestamp']
+                logger.info(f"캐시 히트: {function_name} (키: {cache_key[:8]}..., 나이: {age_seconds:.1f}초, TTL: {self.ttl_seconds}초)")
                 return cached_data['response']
             else:
                 # 만료된 캐시 삭제
-                logger.info(f"캐시 만료: {function_name}")
+                age_seconds = current_time - cached_data['timestamp']
+                logger.info(f"캐시 만료: {function_name} (키: {cache_key[:8]}..., 나이: {age_seconds:.1f}초)")
                 del self.cache[cache_key]
         
-        logger.info(f"캐시 미스: {function_name}")
+        logger.info(f"캐시 미스: {function_name} (키: {cache_key[:8]}...)")
         return None
     
     def set(self, function_name: str, response: Dict[str, Any], **kwargs) -> None:
@@ -319,7 +182,15 @@ class ResponseCache:
             'timestamp': time.time()
         }
         
-        logger.info(f"캐시 저장: {function_name} (키: {cache_key[:8]}...)")
+        # 캐시 크기 모니터링
+        cache_size = len(self.cache)
+        response_size = len(json.dumps(response).encode('utf-8')) / 1024  # KB
+        
+        logger.info(f"캐시 저장: {function_name} (키: {cache_key[:8]}..., 총 캐시: {cache_size}개, 응답 크기: {response_size:.1f}KB)")
+        
+        # 캐시 크기가 너무 커지면 경고
+        if cache_size > 1000:
+            logger.warning(f"캐시 크기가 너무 큽니다: {cache_size}개 항목")
     
     def clear_expired(self) -> int:
         """만료된 캐시 정리 및 정리된 개수 반환"""
@@ -333,7 +204,7 @@ class ResponseCache:
             del self.cache[key]
         
         if expired_keys:
-            logger.info(f"만료된 캐시 {len(expired_keys)}개 정리 완료")
+            logger.info(f"만료된 캐시 {len(expired_keys)}개 정리 완료 (키: {[k[:8] + '...' for k in expired_keys[:5]]})")
         
         return len(expired_keys)
     
@@ -345,17 +216,55 @@ class ResponseCache:
             if current_time - data['timestamp'] < self.ttl_seconds
         }
         
+        # 함수별 캐시 통계
+        function_stats = {}
+        for key, data in active_cache.items():
+            # 키에서 함수명 추출 (첫 번째 : 이전 부분)
+            if ':' in key:
+                func_name = key.split(':')[0]
+                if func_name not in function_stats:
+                    function_stats[func_name] = 0
+                function_stats[func_name] += 1
+        
+        # 메모리 사용량 계산
+        cache_size_mb = len(json.dumps(self.cache).encode('utf-8')) / (1024 * 1024)
+        
         return {
             'total_cached': len(active_cache),
+            'total_stored': len(self.cache),
             'ttl_seconds': self.ttl_seconds,
-            'cache_size_mb': len(json.dumps(self.cache).encode('utf-8')) / (1024 * 1024)
+            'cache_size_mb': cache_size_mb,
+            'function_stats': function_stats,
+            'oldest_cache_age': min([current_time - data['timestamp'] for data in active_cache.values()]) if active_cache else 0,
+            'newest_cache_age': max([current_time - data['timestamp'] for data in active_cache.values()]) if active_cache else 0
         }
 
 # ---- RSS 단기 캐시 (외부 요청 절약) ----
-# (RSS 단기 캐시는 사용하지 않아 제거)
+
 
 # 전역 캐시 인스턴스
 response_cache = ResponseCache(ttl_seconds=3600)  # 1시간 TTL
+
+# 자동 캐시 정리를 위한 백그라운드 태스크
+async def _auto_cache_cleanup():
+    """백그라운드에서 주기적으로 만료된 캐시 정리"""
+    while True:
+        try:
+            await asyncio.sleep(300)  # 5분마다 실행
+            expired_count = response_cache.clear_expired()
+            if expired_count > 0:
+                logger.info(f"자동 캐시 정리: {expired_count}개 만료된 항목 제거")
+        except Exception as e:
+            logger.warning(f"자동 캐시 정리 실패: {e}")
+
+# 백그라운드 태스크 시작
+import asyncio
+try:
+    loop = asyncio.get_event_loop()
+    if not loop.is_running():
+        loop.create_task(_auto_cache_cleanup())
+except Exception:
+    pass  # 이미 실행 중인 경우 무시
 
 # 라우터 인스턴스
 router = APIRouter(prefix="/business-strategy", tags=["business-strategy"])
@@ -363,21 +272,28 @@ router = APIRouter(prefix="/business-strategy", tags=["business-strategy"])
 @router.post("/chatbot/free")
 async def api_get_chatbot_response_free(payload: Dict[str, Any]):
     try:
-        my_name = payload.get('my_name', '김영업')
-        my_company = payload.get('my_company', '삼성전자')
-        my_position = payload.get('my_position', '팀장')
-        my_industry = payload.get('my_industry', '반도체 생산')
+        my_name = payload.get('my_name')
+        my_company = payload.get('my_company')
+        my_position = payload.get('my_position')
+        my_industry = payload.get('my_industry')
         target_name = payload.get('target_name', '')
         target_company = payload.get('target_company', '')
         target_position = payload.get('target_position', '')
         target_industry = payload.get('target_industry', '')
         user_message = payload.get('user_message')
+        
+        # 필수값 검증
+        if not my_name or not my_company:
+            raise HTTPException(status_code=400, detail="my_name과 my_company는 필수입니다.")
 
         if not target_company:
             raise HTTPException(status_code=400, detail="상대방 회사명이 필요합니다.")
 
-        result = await get_chatbot_response(
-            prompt_type=None,  # 자유채팅
+        # 자유모드에서도 임베딩 기반 관련성 게이트 적용(문자열 규칙 없이 임베딩만 사용)
+
+
+        # 자유모드: 관련성 통과 시 크롤링 캐시(news_store.json)만 조회하여 답변 생성
+        result = await get_free_mode_cached_answer(
             my_name=my_name,
             my_company=my_company,
             my_position=my_position,
@@ -386,8 +302,7 @@ async def api_get_chatbot_response_free(payload: Dict[str, Any]):
             target_company=target_company,
             target_position=target_position,
             target_industry=target_industry,
-            user_message=user_message,
-            allow_external=FREE_ALLOW_EXTERNAL,
+            user_message=user_message or "",
         )
 
         raw_response = None
@@ -413,18 +328,23 @@ async def api_get_chatbot_response_templated(payload: Dict[str, Any]):
     try:
         prompt_type = payload.get('prompt_type')
         if prompt_type is None:
-            raise HTTPException(status_code=400, detail="prompt_type가 필요합니다 (1/2/3).")
-        my_name = payload.get('my_name', '김영업')
-        my_company = payload.get('my_company', '삼성전자')
-        my_position = payload.get('my_position', '팀장')
-        my_industry = payload.get('my_industry', '반도체 생산')
-        target_name = payload.get('target_name', '')
-        target_company = payload.get('target_company', '')
-        target_position = payload.get('target_position', '')
-        target_industry = payload.get('target_industry', '')
-
-        if not target_company:
-            raise HTTPException(status_code=400, detail="상대방 회사명이 필요합니다.")
+            raise HTTPException(status_code=400, detail="prompt_type이 필요합니다 (1/2/3).")
+        my_name = payload.get('my_name')
+        my_company = payload.get('my_company')
+        my_position = payload.get('my_position')
+        my_industry = payload.get('my_industry')
+        
+        # 필수값 검증
+        if not my_name or not my_company:
+            raise HTTPException(status_code=400, detail="my_name과 my_company는 필수입니다.")
+        target_name = payload.get('target_name')
+        target_company = payload.get('target_company')
+        target_position = payload.get('target_position')
+        target_industry = payload.get('target_industry')
+        
+        # target 정보도 필수값 검증
+        if not target_name or not target_company:
+            raise HTTPException(status_code=400, detail="target_name과 target_company는 필수입니다.")
 
         result = await get_chatbot_response(
             prompt_type=prompt_type,
@@ -483,22 +403,19 @@ USE_EMBED_DEDUP = _env_bool("USE_EMBED_DEDUP", False)
 DEFAULT_EMBED_DEDUP_THRESHOLD = _env_float("DEFAULT_EMBED_DEDUP_THRESHOLD", 0.85)
 
 # ---- 기타 동작 플래그 ----
-USE_EMBED_RELEVANCE = _env_bool("USE_EMBED_RELEVANCE", False)
-EMBED_RELEVANCE_MIN_SIM = _env_float("EMBED_RELEVANCE_MIN_SIM", 0.6)
+
 REQUIRE_TARGET_COMPANY = _env_bool("REQUIRE_TARGET_COMPANY", False)
 USE_INTERNAL_SOURCES = _env_bool("USE_INTERNAL_SOURCES", False)
 INTERNAL_SOURCE_TIMEOUT_MS = _env_int("INTERNAL_SOURCE_TIMEOUT_MS", 800)
-USE_GPT_QUERY_GEN = _env_bool("USE_GPT_QUERY_GEN", True)
-GPT_QUERY_TOP_N = _env_int("GPT_QUERY_TOP_N", 3)
+
 USE_JSONL_RAG = _env_bool("USE_JSONL_RAG", False)
 FREE_ALLOW_EXTERNAL = _env_bool("FREE_ALLOW_EXTERNAL", True)
-TEMPLATED_ALLOW_EXTERNAL = _env_bool("TEMPLATED_ALLOW_EXTERNAL", False)
+TEMPLATED_ALLOW_EXTERNAL = _env_bool("TEMPLATED_ALLOW_EXTERNAL", True)
 
 # === 설정 로깅 ===
 logger.info(f"[설정] 내부 RAG: {'ON' if USE_INTERNAL_SOURCES else 'OFF'}")
-logger.info(f"[설정] GPT 키워드: {'ON' if USE_GPT_QUERY_GEN else 'OFF'}")
-logger.info(f"[설정] 관련성 임계값: {EMBED_RELEVANCE_MIN_SIM}")
-logger.info(f"[설정] GPT 키워드 TOP_N: {GPT_QUERY_TOP_N}")
+
+logger.info(f"[설정] 관련성 체크: 임베딩 기반 추론 방식")
 
 # 프롬프트 타입별 임베딩/쿼리 프로파일
 PROMPT_TYPE_PROFILES: dict[int, dict[str, Any]] = {
@@ -527,7 +444,7 @@ PROMPT_TYPE_PROFILES: dict[int, dict[str, Any]] = {
 
 def _get_openai_client():
     """OpenAI 클라이언트 반환 (비동기)"""
-    # 환경변수에서 직접 사용 + 따옴표/공백 제거
+    # 환경변수에서 API 키 가져오기
     raw = os.getenv("OPENAI_API_KEY", "")
     api_key = raw.strip().strip('"').strip("'")
     if not api_key:
@@ -541,134 +458,6 @@ async def _embed_texts(texts: List[str]) -> List[List[float]]:
     client = _get_openai_client()
     resp = await client.embeddings.create(model=EMBEDDING_MODEL, input=texts)
     return [d.embedding for d in resp.data]
-
-async def _check_question_relevance(
-    user_message: str, 
-    internal_items: List[dict], 
-    target_company: str
-) -> float:
-    """사용자 질문과 내부 자료의 관련성을 평가 (0.0 ~ 1.0)"""
-    try:
-        if not internal_items:
-            return 0.0
-        
-        # 사용자 질문 임베딩
-        question_embedding = await _embed_texts([user_message])
-        if not question_embedding:
-            return 0.0
-        
-        # 내부 자료 내용 임베딩 (제목 + 요약)
-        item_texts = []
-        for item in internal_items:
-            title = item.get('title', '')
-            summary = item.get('summary', '')
-            content = f"{title} {summary}".strip()
-            if content:
-                item_texts.append(content)
-        
-        if not item_texts:
-            return 0.0
-        
-        item_embeddings = await _embed_texts(item_texts)
-        if not item_embeddings:
-            return 0.0
-        
-        # 코사인 유사도 계산
-        max_similarity = 0.0
-        for item_emb in item_embeddings:
-            similarity = _cosine_similarity(question_embedding[0], item_emb)
-            max_similarity = max(max_similarity, similarity)
-        
-        # 회사명 포함 여부 보너스
-        company_bonus = 0.1 if target_company.lower() in user_message.lower() else 0.0
-        
-        final_score = min(1.0, max_similarity + company_bonus)
-        logger.info(f"[_check_question_relevance] 질문: '{user_message[:30]}...', 최대 유사도: {max_similarity:.3f}, 최종 점수: {final_score:.3f}")
-        
-        return final_score
-        
-    except Exception as e:
-        logger.warning(f"[_check_question_relevance] 관련성 평가 실패: {e}")
-        return 0.5  # 에러 시 중간값 반환
-
-async def generate_queries_with_gpt(
-    *,
-    company_name: str,
-    prompt_type: Optional[int] = None,
-    intent_keywords: Optional[List[str]] = None,
-    my_company: str = "",
-    my_position: str = "",
-    my_industry: str = "",
-    target_name: str = "",
-    target_position: str = "",
-    target_industry: str = "",
-    user_message: Optional[str] = None,
-    top_n: int = 3
-) -> List[str]:
-    """LLM로부터 뉴스 검색 키워드 후보를 JSON 배열로 받는다."""
-    try:
-        sys = (
-            "You are a Korean research assistant. Return only a compact JSON array of Korean search keywords "
-            "suited for Google News RSS. No explanations."
-        )
-        hints = ", ".join((intent_keywords or [])[:6])
-        user = (
-            f"회사: {company_name}\n"
-            f"메타: 내({my_company}/{my_position}/{my_industry}), 상대({target_name}/{target_position}/{target_industry})\n"
-            f"프롬프트 타입: {prompt_type or ''}\n"
-            f"힌트: {hints}\n"
-            f"질문: {(user_message or '').strip()}\n\n"
-            f"요청: 회사명과 함께 사용할 한국어 검색 키워드 {top_n}개를 JSON 배열로만 반환. 예: [\"전략\", \"투자\"]"
-        )
-        client = _get_openai_client()
-        resp = await client.chat.completions.create(
-            messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}],
-            model=OPENAI_MODEL,
-            temperature=0.2,
-            max_tokens=128
-        )
-        content = resp.choices[0].message.content.strip()
-        # JSON 배열이 아닐 경우 방어적 파싱: 코드펜스/잡텍스트 제거 후 첫 '[' ~ 마지막 ']' 추출
-        cleaned = content
-        if cleaned.startswith("```"):
-            cleaned = cleaned.strip('`')
-            # ```json ... ``` 또는 ``` ... ``` 형태 처리
-            if '\n' in cleaned:
-                cleaned = cleaned.split('\n', 1)[1]
-        if "[" in cleaned and "]" in cleaned:
-            try:
-                start = cleaned.find("[")
-                end = cleaned.rfind("]") + 1
-                cleaned = cleaned[start:end]
-                arr = json.loads(cleaned)
-            except Exception:
-                arr = None
-        else:
-            try:
-                arr = json.loads(cleaned)
-            except Exception:
-                arr = None
-
-        if isinstance(arr, list):
-            kws = [str(x).strip() for x in arr if str(x).strip()]
-            try:
-                logger.info(f"[generate_queries_with_gpt] GPT 생성 키워드: {kws[:top_n]}")
-            except Exception:
-                pass
-            return kws[:top_n]
-        # 최후 폴백: 콤마 구분 키워드 시도
-        try:
-            rough = [t.strip().strip('"\'') for t in cleaned.split(',')]
-            rough = [t for t in rough if t]
-            if rough:
-                logger.info(f"[generate_queries_with_gpt] GPT 생성 키워드(폴백 파싱): {rough[:top_n]}")
-                return rough[:top_n]
-        except Exception:
-            pass
-        return []
-    except Exception as e:
-        logger.warning(f"[generate_queries_with_gpt] 실패: {e}")
-        return []
 
 def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
     """코사인 유사도 계산 (외부 의존성 없이)."""
@@ -738,7 +527,7 @@ def _unique_ordered(items: List[str]) -> List[str]:
 
 
 
-## (삭제) 임베딩 기반 검색어 생성 로직은 제거되었습니다. 메타/GPT 기반만 사용합니다.
+
 
 def generate_news_queries_from_meta(
     *,
@@ -815,8 +604,8 @@ FAST_RESPONSE_CONFIG = {
     "model": OPENAI_MODEL,   # settings에서 가져온 모델 사용
     "temperature": 0.1,      # 낮은 temperature로 빠른 응답
     "max_tokens": 300,       # 토큰 제한으로 빠른 생성
-    "presence_penalty": 0,   # 페널티 제거로 빠른 처리
-    "frequency_penalty": 0   # 페널티 제거로 빠른 처리
+    "presence_penalty": 0,
+    "frequency_penalty": 0
 }
 
 # 고품질 응답을 위한 설정
@@ -824,8 +613,8 @@ QUALITY_RESPONSE_CONFIG = {
     "model": OPENAI_MODEL,   # settings에서 가져온 모델 사용
     "temperature": 0.3,      # 창의성과 정확성 균형
     "max_tokens": 600,       # 적절한 토큰 제한으로 빠른 응답
-    "presence_penalty": 0,   # 페널티 제거로 빠른 처리
-    "frequency_penalty": 0   # 페널티 제거로 빠른 처리
+    "presence_penalty": 0,
+    "frequency_penalty": 0
 }
 
 # ---- 재시도 데코레이터 ----
@@ -1084,13 +873,13 @@ async def get_company_issues(
     """기업 이슈 요약 생성 (성능 개선 버전)
     
     구조:
-    1. 뉴스 API/RSS로 상대 기업명 검색하여 최근 뉴스 3개 수집
+    1. RSS로 상대 기업명 검색하여 최근 뉴스 3개 수집
     2. 병렬 처리로 개별 기사 요약 생성 (속도 향상)
     3. 배치 요청으로 통합 요약 생성 (API 호출 최소화)
     """
     
     
-    # 1단계: 로컬 캐시(news_store.json) 우선 사용 → 부족 시 RSS/전략 뉴스 수집
+            # 1단계: RSS/전략 뉴스 수집
     try:
             # 의도 키워드 선계산(메타 기반 검색어 강화를 위해)
             try:
@@ -1107,81 +896,35 @@ async def get_company_issues(
             except Exception:
                 pre_intent_keywords = []
 
-            # 1) 캐시 뉴스 적재
+            # RSS/전략 뉴스 수집
             real_news: List[dict] = []
-            cached = load_cached_news(target_company, max_items=6)
-            if cached:
-                # 캐시 포맷을 내부 공통 포맷으로 맵핑(title/summary/link/published/source)
-                for a in cached:
-                    real_news.append(a)
-                logger.info(f"[get_company_issues] 캐시 뉴스 사용: {len(cached)}건")
-            need_external_news = len(real_news) < 2
-        
-            if need_external_news:
-                logger.info("[get_company_issues] 캐시 부족: 외부 뉴스 수집 필요")
-                
-                # 전략 뉴스(GPT 키워드 포함 가능)
-                strategic_news = await get_company_strategic_news(
-                    target_company,
-                    max_articles=6,
-                    my_company=my_company,
-                    my_position=my_position,
-                    my_industry=my_industry,
-                    target_name=target_name,
-                    target_position=target_position,
-                    target_industry=target_industry,
-                    prompt_type=3,
-                    intent_keywords=pre_intent_keywords,
-                    user_message=None,
-                    rss_query_limit=4,
-                    newsapi_keyword_limit=4
-                )
-                
-                if strategic_news:
-                    for a in strategic_news:
-                        a.setdefault('origin', 'external')
-                    real_news.extend(strategic_news)
-                    logger.info(f"[get_company_issues] 외부 뉴스 수집: {len(strategic_news)}건")
-            else:
-                logger.info("[get_company_issues] 내부 RAG 결과 충분: 외부 뉴스 생략")
-
-            if not real_news or len(real_news) < 2:
-                # 최신 RSS 보강
-                latest_news = await get_real_news_from_rss(
-                    target_company,
-                    max_articles=10,
-                    my_company=my_company,
-                    my_position=my_position,
-                    my_industry=my_industry,
-                    target_name=target_name,
-                    target_position=target_position,
-                    target_industry=target_industry,
-                    prompt_type=3,
-                    intent_keywords=pre_intent_keywords
-                )
-                real_news = (real_news or []) + (latest_news or [])
+            strategic_news = await get_company_strategic_news(
+                target_company,
+                max_articles=6,
+                my_company=my_company,
+                my_position=my_position,
+                my_industry=my_industry,
+                target_name=target_name,
+                target_position=target_position,
+                target_industry=target_industry,
+                prompt_type=3,
+                intent_keywords=pre_intent_keywords,
+                user_message=None,
+                rss_query_limit=4,
+                newsapi_keyword_limit=4
+            )
+            if strategic_news:
+                for a in strategic_news:
+                    a.setdefault('origin', 'external')
+                real_news.extend(strategic_news)
+                logger.info(f"[get_company_issues] RSS 기반 뉴스 수집: {len(strategic_news)}건")
     except Exception as e:
         logger.info(f"[get_company_issues] 뉴스 수집 실패: {e}")
         real_news = []
     
-    # 2단계: 뉴스 부족 시 보강 (RSS 추가 시도, 메타 기반 쿼리 적용)
-    if not real_news or len(real_news) < 2:
-        logger.info("기업 이슈 분석용 RSS 추가 수집 시도")
-        extra = await get_real_news_from_rss(
-            target_company,
-            max_articles=5,
-            my_company=my_company,
-            my_position=my_position,
-            my_industry=my_industry,
-            target_name=target_name,
-            target_position=target_position,
-            target_industry=target_industry,
-            prompt_type=3,
-            intent_keywords=pre_intent_keywords
-        )
-        real_news = real_news or extra
+    # 2단계: 수집된 RSS 뉴스 그대로 사용
     
-    if real_news and len(real_news) >= 2:
+    if real_news:
         # 의도 키워드 기반 리랭크/필터링(중복 제거 이후)
         try:
             intent_keywords = extract_intent_keywords(
@@ -1219,7 +962,7 @@ async def get_company_issues(
             top = [scored[0][1], scored[1][1]]
         real_news = top
         # 실제 뉴스가 충분히 수집된 경우
-        source_type = "api" if real_news and isinstance(real_news[0], dict) and real_news[0].get('url') else "rss"
+        source_type = "rss"
         # 수집된 실제 기사 개수 및 소스 확인
         logger.info(f"[get_company_issues] 수집 완료: {len(real_news)}건 (소스={source_type})")
         
@@ -1255,7 +998,7 @@ async def get_company_issues(
                 "batch_request_time": f"{batch_time:.2f}초",
                 "total_optimization_time": f"{parallel_time + batch_time:.2f}초",
                 "api_calls_reduced": "4회 → 4회 (병렬 처리로 속도 향상)",
-                "raw_response": f"뉴스 API/RSS에서 수집된 실제 뉴스: {len(real_news)}개 (소스: {source_type})"
+                "raw_response": f"RSS에서 수집된 실제 뉴스: {len(real_news)}개 (소스: {source_type})"
             }
         }
         
@@ -1270,8 +1013,7 @@ async def get_company_issues(
             target_name=target_name,
             target_company=target_company,
             target_position=target_position,
-            target_industry=target_industry,
-            
+            target_industry=target_industry
         )
         
         # 총 소요시간 계산 및 로그 기록
@@ -1281,19 +1023,19 @@ async def get_company_issues(
         
         return response_data
         
-    # 3단계: 뉴스 수집 실패 시 처리
+    # 3단계: RSS도 비어있는 경우 처리
     total_time = time.time() - total_start_time
-    logger.warning(f"뉴스 API/RSS 모두 실패 (총 소요시간: {total_time:.2f}초)")
+    logger.warning(f"RSS로 해당 기업 최신 뉴스를 찾지 못했습니다 (총 소요시간: {total_time:.2f}초)")
     return {
-        "summary": f"{target_company} 뉴스 수집 실패",
+        "summary": f"{target_company} 관련 최신 뉴스를 찾지 못했습니다",
         "issues": [],
-        "integrated_summary": "뉴스 API/RSS에서 뉴스를 수집할 수 없습니다. NewsAPI 키를 설정하거나 RSS 피드 연결을 확인해주세요.",
+        "integrated_summary": "RSS에서 최근 뉴스를 찾지 못했습니다. 검색어를 조정해 시도해 주세요.",
         "market_trends": [],
         "recommended_actions": [],
         "performance_metrics": {
-            "error": "뉴스 수집 실패",
+            "error": "rss_empty",
             "total_time_seconds": total_time,
-            "raw_response": "뉴스 수집에 실패했습니다. NewsAPI 키 설정 또는 RSS 피드 연결 상태를 확인해주세요."
+            "raw_response": "RSS 결과 없음"
         }
     }
 
@@ -1345,194 +1087,20 @@ async def get_chatbot_response(
     - 무분별한 호출 방지: 서버에서 관련성 임베딩 게이트(옵션)
     """
     
-    # 1단계: 캐시 뉴스 → 내부 RAG → 필요시 외부 뉴스 수집
+            # 1단계: 캐시 뉴스만 사용
     strategic_news: List[dict] = []
     news_collection_time = 0
     
     try:
         start_time = time.time()
-        internal_items: list[dict] = []
         # 캐시 뉴스 선적용
         cached_first = load_cached_news(target_company, max_items=3)
         if cached_first:
             for a in cached_first:
                 strategic_news.append(a)
             logger.info(f"[get_chatbot_response] 캐시 뉴스 사용: {len(cached_first)}건")
-        
-        # 내부 RAG 우선 시도
-        if USE_INTERNAL_SOURCES:
-            try:
-                internal_items = await query_internal_sources(
-                    target_company=target_company,
-                    my_company=my_company,
-                    my_position=my_position,
-                    my_industry=my_industry,
-                    target_position=target_position,
-                    target_industry=target_industry,
-                    prompt_type=prompt_type,
-                    timeout_ms=INTERNAL_SOURCE_TIMEOUT_MS,
-                    user_message=user_message,
-                )
-            except NameError:
-                internal_items = []
-            except Exception as e:
-                logger.warning(f"[get_chatbot_response] 내부 소스 조회 실패: {e}")
-
-        internal_time = time.time() - start_time
-        
-        # 내부 RAG 결과를 strategic_news에 추가
-        if internal_items:
-            for it in internal_items[:2]:
-                strategic_news.append({
-                    'title': it.get('title', '내부 소스 항목'),
-                    'summary': it.get('summary', ''),
-                    'published': it.get('date', ''),
-                    'link': it.get('url', ''),
-                    'source': {'title': it.get('source', 'Internal')},
-                    'origin': 'internal'
-                })
-            logger.info(f"[get_chatbot_response] 내부 소스 사용: {len(strategic_news)}건 ({internal_time:.2f}초)")
-
-        # JSONL RAG(키워드 검색) 사용 여부 (기본 비활성화)
-        if USE_JSONL_RAG:
-            try:
-                # 의도 키워드 산출(기존 함수 재사용)
-                try:
-                    intent_keywords_local = extract_intent_keywords(
-                        my_company=my_company,
-                        my_position=my_position,
-                        my_industry=my_industry,
-                        target_company=target_company,
-                        target_position=target_position,
-                        target_industry=target_industry,
-                        prompt_type=prompt_type,
-                        extra_query=(user_message or ''),
-                    )
-                except Exception:
-                    intent_keywords_local = []
-
-                query_text = (user_message or '').strip() or (" ".join(intent_keywords_local[:3]) or target_company)
-                jsonl_hits = keyword_search_company_jsonl(company_name=target_company, query_text=f"{target_company} {query_text}")
-                if jsonl_hits:
-                    # 어셈블: MMR → 윈도우 → 토큰 예산
-                    diversified = mmr_diversify(jsonl_hits, top_k=3)
-                    windowed = neighbor_window(diversified)
-                    # strategic_news 포맷으로 변환 후 추가
-                    for it in windowed:
-                        strategic_news.append({
-                            'title': it.get('title', ''),
-                            'summary': it.get('summary', ''),
-                            'published': it.get('published', ''),
-                            'link': it.get('url', ''),
-                            'source': it.get('source', {'title': 'Internal-RSS'}),
-                            'origin': 'internal'
-                        })
-                    logger.info(f"[get_chatbot_response] JSONL RAG 사용: {len(windowed)}건")
-            except Exception as e:
-                logger.warning(f"[get_chatbot_response] JSONL RAG 실패: {e}")
-        else:
-            logger.info("[get_chatbot_response] JSONL RAG 비활성화(USE_JSONL_RAG=false)")
-
-        # 2단계: 내부 RAG 결과 검증 및 외부 뉴스 필요성 판단
-        need_external_news = False
-        
-        if len(strategic_news) == 0:
-            # 내부 RAG 결과가 없으면 외부 뉴스 필요
-            need_external_news = True
-            logger.info("[get_chatbot_response] 내부 RAG 결과 없음: 외부 뉴스 수집 필요")
-        else:
-            # 내부 RAG 결과가 있으면 질문과의 관련성 검증
-            if user_message and user_message.strip():
-                # 자유채팅의 경우 질문과 내부 자료의 매칭도 확인
-                question_relevance = await _check_question_relevance(
-                    user_message, 
-                    strategic_news, 
-                    target_company
-                )
-                
-                if question_relevance < EMBED_RELEVANCE_MIN_SIM:  # 환경 변수에서 임계값 가져오기
-                    need_external_news = True
-                    logger.info(f"[get_chatbot_response] 내부 자료 관련성 부족 ({question_relevance:.2f}): 외부 뉴스 수집 필요")
-                else:
-                    logger.info(f"[get_chatbot_response] 내부 자료 관련성 충분 ({question_relevance:.2f}): 외부 뉴스 생략")
-            else:
-                # 템플릿 프롬프트의 경우 내부 자료만으로 충분
-                logger.info("[get_chatbot_response] 템플릿 프롬프트: 내부 자료만 사용")
-
-        # 외부 허용 정책 강제(모드별 제어)
-        if allow_external is not None and allow_external is False:
-            if 'need_external_news' in locals() and need_external_news:
-                logger.info("[get_chatbot_response] allow_external=false: 외부 뉴스 수집 단계 비활성화")
-            need_external_news = False
-
-        # 3단계: 외부 뉴스가 필요한 경우에만 수집 (부족 시 백필 후 재검색)
-        if need_external_news:
-            # 의도 기반 키워드 계산 (외부 뉴스 수집용)
-            try:
-                intent_keywords = extract_intent_keywords(
-                    my_company=my_company,
-                    my_position=my_position,
-                    my_industry=my_industry,
-                    target_company=target_company,
-                    target_position=target_position,
-                    target_industry=target_industry,
-                    prompt_type=prompt_type,
-                    extra_query="사용자 질문 의도 추정"
-                )
-                intent_query_hint = ', '.join(intent_keywords[:5]) if intent_keywords else ''
-            except Exception:
-                intent_keywords = []
-                intent_query_hint = ''
-
-            start_time = time.time()
-            strategic_articles = await get_company_strategic_news(
-                target_company,
-                max_articles=2,
-                my_company=my_company,
-                my_position=my_position,
-                my_industry=my_industry,
-                target_name=target_name,
-                target_position=target_position,
-                target_industry=target_industry,
-                prompt_type=prompt_type,
-                intent_keywords=intent_keywords,
-                user_message=user_message,
-                rss_query_limit=3,
-                newsapi_keyword_limit=2
-            )
-            news_collection_time = time.time() - start_time
-            
-            if strategic_articles:
-                for a in strategic_articles:
-                    a.setdefault('origin', 'external')
-                strategic_news.extend(strategic_articles)
-                logger.info(f"[get_chatbot_response] 외부 뉴스 수집: {len(strategic_articles)}건 ({news_collection_time:.2f}초)")
-            else:
-                logger.warning(f"{target_company} 전략적 뉴스 수집 실패 (병렬 처리: {news_collection_time:.2f}초)")
-
-            # 백필: JSONL 저장/재검색은 JSONL RAG가 켜졌을 때만 수행
-            if USE_JSONL_RAG:
-                try:
-                    appended = await backfill_and_ingest(target_company, intent_keywords or intent_keywords_local or [])
-                    if appended:
-                        # 재검색
-                        jsonl_hits2 = keyword_search_company_jsonl(company_name=target_company, query_text=f"{target_company} {query_text}")
-                        if jsonl_hits2:
-                            diversified2 = mmr_diversify(jsonl_hits2, top_k=3)
-                            for it in diversified2:
-                                strategic_news.append({
-                                    'title': it.get('title', ''),
-                                    'summary': it.get('summary', ''),
-                                    'published': it.get('published', ''),
-                                    'link': it.get('url', ''),
-                                    'source': it.get('source', {'title': 'Internal-RSS'}),
-                                    'origin': 'internal'
-                                })
-                            logger.info(f"[get_chatbot_response] 백필 후 JSONL 재검색: {len(diversified2)}건 추가")
-                except Exception as e:
-                    logger.warning(f"[get_chatbot_response] 백필/재검색 실패: {e}")
-        else:
-            intent_query_hint = ''
+        # 캐시 뉴스만 사용
+        intent_query_hint = ''
             
     except Exception as e:
         logger.warning(f"챗봇용 전략 뉴스 수집 실패: {e}")
@@ -1563,7 +1131,7 @@ async def get_chatbot_response(
             news_context = f"\n[최신 뉴스] {chr(10).join(news_items)}"
         if intent_query_hint:
             news_context += f"\n[의도 기반 키워드] {intent_query_hint}"
-        logger.info(f"생성된 news_context 길이: {len(news_context)}자")
+        logger.info(f"생성된 news_context 길이: {len(news_context)}자 (캐시 기반)")
         # 프롬프트 요약 로깅 (길이/제목만, 전문 미노출)
         try:
             titles = [a.get('title', '')[:40] for a in strategic_news[:3]]
@@ -1574,13 +1142,13 @@ async def get_chatbot_response(
         news_context = "\n[참고] 전략 뉴스 정보를 수집할 수 없어 일반적인 업계 지식을 바탕으로 답변합니다."
         if intent_query_hint:
             news_context += f"\n[의도 기반 키워드] {intent_query_hint}"
-        logger.info("[get_chatbot_response] 전략 뉴스 없음: 일반 지식으로 응답")
+        logger.info("[get_chatbot_response] 캐시 뉴스 없음: 일반 지식으로 응답")
     
     # 3단계: 프롬프트 타입별 상세 프롬프트 정의 (속도 최적화 버전)
     prompt_templates = {
         1: {
             "title": "인간관계 구축 전략",
-            "system_prompt": """비즈니스 관계 구축 전문가. JSON만 응답:
+            "system_prompt": """비즈니스 관계 구축 전문가입니다. 한국어로만 답변합니다. 설명/코드펜스 없이 순수 JSON만 반환하세요. 증거(뉴스/컨텍스트)가 부족하면 불확실성을 명시하세요. key_points와 recommendations는 각각 정확히 3개 항목을 제공합니다.
 {
     "answer": "전략 요약",
     "key_points": ["행동 지침1", "행동 지침2", "행동 지침3"],
@@ -1600,7 +1168,7 @@ JSON 형식으로만 응답하세요."""
         
         2: {
             "title": "비즈니스 거래 전략",
-            "system_prompt": """B2B 거래 전략 전문가. JSON만 응답:
+            "system_prompt": """B2B 거래 전략 전문가입니다. 한국어로만 답변합니다. 설명/코드펜스 없이 순수 JSON만 반환하세요. 증거(뉴스/컨텍스트)가 부족하면 불확실성을 명시하세요. key_points와 recommendations는 각각 정확히 3개 항목을 제공합니다.
 {
     "answer": "거래 전략 요약",
     "key_points": ["포인트1", "포인트2", "포인트3"],
@@ -1620,7 +1188,7 @@ JSON 형식으로만 응답하세요."""
         
         3: {
             "title": "전략적 사업 분석",
-            "system_prompt": """기업 전략 분석 전문가. JSON만 응답:
+            "system_prompt": """기업 전략 분석 전문가입니다. 한국어로만 답변합니다. 설명/코드펜스 없이 순수 JSON만 반환하세요. 증거(뉴스/컨텍스트)가 부족하면 불확실성을 명시하세요. key_points와 recommendations는 각각 정확히 3개 항목을 제공합니다.
 {
     "answer": "사업 분석 요약",
     "key_points": ["전략 방향", "성장 영역", "시장 포지셔닝"],
@@ -1694,7 +1262,7 @@ JSON 형식으로만 응답하세요."""
         
         # 6단계: JSON 파싱 및 응답 구성 (강화된 파싱)
         try:
-            # GPT 응답에서 JSON 추출 시도 (코드펜스/잡텍스트 제거)
+            # GPT 응답에서 JSON 추출 시도
             cleaned_content = content
             if cleaned_content.startswith("```"):
                 cleaned_content = cleaned_content.strip('`')
@@ -1716,8 +1284,8 @@ JSON 형식으로만 응답하세요."""
                 "total_processing_time": f"{news_collection_time + response_time:.2f}초",
                 "prompt_optimization": "초간결 프롬프트로 처리 시간 단축 (150자 → 80자)",
                 "token_optimization": "빠른 응답 설정으로 응답 속도 향상 (max_tokens: 600 → 300)",
-                "parallel_news_collection": "병렬 처리로 뉴스 수집 속도 향상 (NewsAPI: 5개 키워드, RSS: 4개 검색어)",
-                "speed_improvement": "예상 30-40% 속도 향상 + 뉴스 수집 86% 속도 향상"
+                "news_collection": "캐시 전용",
+                "response_time": "일관된 응답 시간"
             }
             parsed_data["raw_response"] = content
             
@@ -1734,6 +1302,7 @@ JSON 형식으로만 응답하세요."""
                 target_company=target_company,
                 target_position=target_position,
                 target_industry=target_industry,
+                user_message=(user_message or "").strip(),
                 allow_external=allow_external
             )
             
@@ -1949,6 +1518,25 @@ def _normalize_text_basic(text: str) -> str:
     text = re.sub(r'\s+', ' ', text)
     return text
 
+def _build_company_alias_text(company_name: str) -> str:
+    """회사명에 대한 간단한 별칭 모음 문자열을 생성한다."""
+    try:
+        name = (company_name or '').strip()
+        if not name:
+            return ''
+        aliases: set[str] = set()
+        aliases.add(name)
+        aliases.add(name.replace(' ', ''))
+        aliases.add(name.lower())
+        # 자주 쓰는 변형 예시: SK하이닉스
+        if '하이닉스' in name:
+            aliases.update({'하이닉스', '에스케이하이닉스', 'sk hynix', 'skhynix'})
+        if name.startswith('SK') or ' SK' in name or 'SK ' in name:
+            aliases.add(name.replace('SK', '에스케이'))
+        return ' '.join(sorted(aliases))
+    except Exception:
+        return company_name or ''
+
 def extract_intent_keywords(
     *,
     my_company: str,
@@ -2051,6 +1639,26 @@ def compute_composite_score(article: dict, intent_keywords: list[str]) -> float:
     # 정규화 가중 합
     return intent * 0.5 + recency * 0.3 + src * 0.2
 
+# ---- RSS 비동기 수집 유틸 ----
+async def _fetch_rss_entries(url: str) -> list:
+    """HTTP 비동기로 RSS를 가져와 파싱(스레드)하여 entries 리스트 반환."""
+    try:
+        import feedparser  # lazy import
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36",
+            "Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.8",
+            "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+        }
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True, headers=headers) as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            content = resp.content
+        parsed = await asyncio.to_thread(feedparser.parse, content)
+        return getattr(parsed, 'entries', []) or []
+    except Exception as e:
+        logger.warning(f"_fetch_rss_entries 실패: {e}")
+        return []
+
 # ---- 로컬 캐시 뉴스(news_store.json) ----
 def _read_news_store() -> dict:
     try:
@@ -2124,7 +1732,7 @@ def load_cached_news(company_name: str, max_items: int = 6) -> List[dict]:
 # ---- 외부 뉴스 API 연동 ----
 async def get_real_news_from_api(company_name: str, max_articles: int = 5):
     """NewsAPI 사용 중지(요청에 따라). 항상 빈 리스트 반환하고 RSS를 사용하도록 유도."""
-    logger.info(f"[get_real_news_from_api] 비활성화됨: RSS만 사용 ({company_name})")
+
     return []
 
 async def get_real_news_from_rss(
@@ -2147,7 +1755,6 @@ async def get_real_news_from_rss(
     logger.info(f"[get_real_news_from_rss] RSS 피드 실행 시작: {company_name} (최대 {max_articles}개 기사)")
     
     try:
-        import feedparser
         import urllib.parse
         from datetime import datetime, timedelta
         
@@ -2224,8 +1831,8 @@ async def get_real_news_from_rss(
             logger.info(f"[get_real_news_from_rss] RSS 시도 {attempt + 1}: [{src_label}] 검색어 '{query}' -> URL: {rss_url}")
             
             # RSS 피드 파싱
-            feed = feedparser.parse(rss_url)
-            new_articles = feed.entries[:batch_size]
+            entries = await _fetch_rss_entries(rss_url)
+            new_articles = entries[:batch_size]
             
             if not new_articles:
                 logger.info(f"더 이상 수집할 기사가 없습니다. (시도: {attempt + 1}, 검색어: {query})")
@@ -2294,7 +1901,7 @@ async def get_company_strategic_news(
     rss_query_limit: int = 4,
     newsapi_keyword_limit: int = 5
 ):
-    """특정 회사의 전략적 뉴스 수집 (NewsAPI + RSS) - 병렬 처리 개선 + 메타 기반 쿼리 지원"""
+    """특정 회사의 전략적 뉴스 수집 (RSS 전용) - 병렬 처리 개선 + 메타 기반 쿼리 지원"""
     logger.info(f"[get_company_strategic_news] 전략적 뉴스 수집 시작: {company_name} (최대 {max_articles}개 기사)")
     
     try:
@@ -2322,84 +1929,32 @@ async def get_company_strategic_news(
         
         all_strategic_articles = []
         
-        # 1단계: NewsAPI로 전략적 뉴스 수집 (병렬 처리)
-        news_api_key = os.getenv("NEWS_API_KEY")
-        if news_api_key:
-            logger.info(f"[get_company_strategic_news] NewsAPI 병렬 처리 시작: {company_name} (5개 키워드)")
-            try:
-                async def collect_newsapi_news(keyword: str):
-                    """개별 키워드별 NewsAPI 뉴스 수집"""
-                    try:
-                        query = f'"{company_name}" AND "{keyword}"'
-                        
-                        import requests
-                        url = f"https://newsapi.org/v2/everything"
-                        params = {
-                            "q": query,
-                            "language": "ko",
-                            "sortBy": "publishedAt",
-                            "pageSize": 3,  # 키워드당 3개씩
-                            "apiKey": news_api_key
-                        }
-                        
-                        response = requests.get(url, params=params, timeout=10)
-                        if response.status_code == 200:
-                            articles = response.json().get("articles", [])
-                            logger.info(f"전략 키워드 '{keyword}' 뉴스 수집: {len(articles)}개")
-                            return articles
-                        else:
-                            logger.warning(f"NewsAPI 키워드 '{keyword}' 응답 오류: {response.status_code}")
-                            return []
-                    except Exception as e:
-                        logger.warning(f"NewsAPI 키워드 '{keyword}' 수집 실패: {e}")
-                        return []
-                
-                # 상위 5개 키워드를 병렬로 수집 (임베딩 → 메타 → 기본)
-                # 임베딩 기반 검색어 생성 제거 → 메타/GPT 기반만 사용
-                strategic_keywords = [
-                    q.replace(company_name, "").strip() for q in _unique_ordered((meta_queries or []))
-                    if company_name in q and len(q.replace(company_name, "").strip()) > 0
-                ] or default_keywords
-                # 키워드 개수 제한 적용
-                limited_keywords = strategic_keywords[:max(1, newsapi_keyword_limit)]
-                # 타입별 키워드 제한 적용
-                limit_override = PROMPT_TYPE_PROFILES.get(prompt_type or 3, {}).get("newsapi_keyword_limit")
-                if isinstance(limit_override, int):
-                    limited_keywords = strategic_keywords[:max(1, limit_override)]
-                logger.info(f"[get_company_strategic_news] NewsAPI 키워드 제한: {len(limited_keywords)}/{len(strategic_keywords)} (type={prompt_type})")
-                newsapi_tasks = [collect_newsapi_news(keyword) for keyword in limited_keywords]
-                newsapi_results = await asyncio.gather(*newsapi_tasks, return_exceptions=True)
-                
-                # 성공한 결과만 필터링
-                for result in newsapi_results:
-                    if isinstance(result, list):
-                        all_strategic_articles.extend(result)
-                    elif isinstance(result, Exception):
-                        logger.warning(f"NewsAPI 병렬 처리 중 예외 발생: {result}")
-                
-                logger.info(f"NewsAPI 병렬 처리 완료: {len(all_strategic_articles)}개 기사 수집")
-                    
-            except Exception as e:
-                logger.warning(f"NewsAPI 병렬 처리 실패: {e}")
+        # RSS만 사용
         
         # 2단계: RSS로 전략적 뉴스 수집 (병렬 처리)
         if not all_strategic_articles:
             logger.info(f"[get_company_strategic_news] RSS 병렬 처리 시작: {company_name} (4개 검색어)")
             try:
-                import feedparser
                 import urllib.parse
                 
                 # 전략적 검색어로 RSS 검색 (메타/GPT → 기본)
 
                 try:
                     meta_queries = []
-                    # 자유채팅의 경우 메타 대신 사용자 입력 우선
+                    # 자유채팅의 경우 사용자 입력을 우선 고려하되, 무의미/비관련 텍스트는 제외
                     if user_message and user_message.strip():
-                        # 회사명 결합한 1차 키워드 후보
-                        base_q = [
-                            f"{company_name} {user_message.strip()}",
-                        ]
-                        meta_queries.extend(base_q)
+                        try:
+                            text_norm = re.sub(r"\s+", " ", user_message.strip())
+                            use_user_message = True
+                            # 무의미 텍스트(짧음/자모/반복) 차단
+                            if len(text_norm) < 3 or re.fullmatch(r"[\u3131-\u318E\u314F-\u3163]+", text_norm):
+                                use_user_message = False
+
+                        except Exception:
+                            use_user_message = False
+                        # 회사명 결합한 1차 키워드 후보(조건 통과 시에만 적용)
+                        if use_user_message:
+                            meta_queries.append(f"{company_name} {text_norm}")
                     # 메타 기반 쿼리도 보조로 추가
                     meta_queries.extend(generate_news_queries_from_meta(
                         company_name=company_name,
@@ -2415,26 +1970,8 @@ async def get_company_strategic_news(
                     ))
                 except Exception:
                     meta_queries = []
-                # GPT 기반 쿼리 생성(옵션, user_message 활용 시 가장 상단에 배치)
-                gpt_queries: List[str] = []
-                if USE_GPT_QUERY_GEN and (intent_keywords or (user_message and user_message.strip())):
-                    try:
-                        gpt_queries = await generate_queries_with_gpt(
-                            company_name=company_name,
-                            intent_keywords=intent_keywords or [user_message.strip()],
-                            top_n=GPT_QUERY_TOP_N
-                        )
-                        if gpt_queries:
-                            logger.info(f"[get_company_strategic_news] GPT 생성 키워드: {gpt_queries}")
-                    except Exception as e:
-                        logger.warning(f"[get_company_strategic_news] GPT 쿼리 생성 실패: {e}")
-                else:
-                    if not USE_GPT_QUERY_GEN:
-                        logger.info("[get_company_strategic_news] GPT 키워드 비활성화(USE_GPT_QUERY_GEN=false), 메타/기본 쿼리 사용")
-                    elif not (intent_keywords or (user_message and user_message.strip())):
-                        logger.info("[get_company_strategic_news] 의도/사용자 키워드 없음, GPT 키워드 생략")
-
-                strategic_queries = _unique_ordered((gpt_queries or []) + (meta_queries or []) + [
+                # 메타/기본 키워드만 사용
+                strategic_queries = _unique_ordered((meta_queries or []) + [
                     f"{company_name} 전략",
                     f"{company_name} 투자",
                     f"{company_name} AI",
@@ -2444,11 +1981,9 @@ async def get_company_strategic_news(
                 async def collect_rss_news(query: str):
                     """개별 검색어별 RSS 뉴스 수집 (날짜 필드 탐지 포함)"""
                     try:
-                        rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR"
-                        feed = feedparser.parse(rss_url)
-                        articles = feed.entries[:3]  # 검색어당 3개씩
-                        
-                        # 간단한 수집 결과만 로깅
+                        rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
+                        entries = await _fetch_rss_entries(rss_url)
+                        articles = entries[:3]
                         logger.info(f"RSS 검색어 '{query}' 뉴스 수집: {len(articles)}개")
                         return articles
                     except Exception as e:
@@ -2474,7 +2009,9 @@ async def get_company_strategic_news(
                         logger.warning(f"RSS 병렬 처리 중 예외 발생: {result}")
                 
                 logger.info(f"[get_company_strategic_news] RSS 병렬 처리 완료: {len(all_strategic_articles)}개 기사 수집")
-                    
+
+
+                
             except Exception as e:
                 logger.warning(f"RSS 병렬 처리 실패: {e}")
         
@@ -2572,7 +2109,7 @@ def normalize_title(title: str) -> str:
     for word in stop_words:
         normalized = normalized.replace(word, '')
     
-    # 앞뒤 공백 제거
+
     normalized = normalized.strip()
     
     return normalized
@@ -2583,7 +2120,7 @@ def hash_content(content: str) -> str:
     
     # 내용 정규화
     normalized = content.lower().strip()
-    normalized = ' '.join(normalized.split())  # 연속 공백 제거
+    normalized = ' '.join(normalized.split())
     
     # 해시 생성
     return hashlib.md5(normalized.encode('utf-8')).hexdigest()
@@ -2608,22 +2145,197 @@ def is_similar_to_existing(new_title: str, existing_titles: list, similarity_thr
 
 
 # ---- API 엔드포인트들 ----
+async def get_free_mode_cached_answer(
+    my_name: str,
+    my_company: str,
+    my_position: str,
+    my_industry: str,
+    target_name: str,
+    target_company: str,
+    target_position: str,
+    target_industry: str,
+    user_message: str,
+) -> Dict[str, Any]:
+    """자유모드: 임베딩 기반 추론 관련성 체크 후 뉴스 캐시 활용하여 답변 구성.
+    - 관련성 미달이면 조회/호출 없이 가이드 메시지 반환
+    - 관련성 통과 시 캐시 검색 → 토큰예산 적용 → LLM 요약(JSON) 1회 호출
+    """
+    try:
+        # 1) 임베딩 기반 추론 관련성 체크 (기존 방식 대체)
+        passed = True
+        reasoning_score = None
+        reasoning_detail = None
+        text_trim = (user_message or '').strip()
+        
+        if text_trim:
+            try:
+                # 새로운 임베딩 기반 추론 관련성 체크
+                passed, reasoning_score, reasoning_detail = await _check_embedding_reasoning_relevance(
+                    user_message=text_trim,
+                    target_company=target_company,
+                    my_company=my_company,
+                    my_industry=my_industry,
+                    target_industry=target_industry
+                )
+                
+                if not passed:
+                    # 2) 벡터 패턴 분석으로 더 상세한 피드백
+                    question_embedding = await _embed_texts([text_trim])
+                    if question_embedding:
+                        pattern_analysis = await _analyze_vector_patterns(question_embedding[0], target_company)
+                        
+                        if pattern_analysis.get("business_tendency", 0) < 0.3:
+                            feedback = "일반적인 질문으로 보입니다. 비즈니스 맥락의 질문을 해주세요."
+                            recommendations = ["예: 'SK하이닉스 최근 투자 전략은?'", "예: '삼성전자 시장 동향 분석'"]
+                        else:
+                            feedback = "질문이 너무 일반적입니다. 더 구체적으로 해주세요."
+                            recommendations = ["예: 'SK하이닉스 최근 이슈 알려줘'", "예: 'LG전자 AI 전략 분석'"]
+                        
+                        return {
+                            "answer": feedback,
+                            "key_points": ["질문을 구체화해주세요", "회사명과 비즈니스 맥락을 포함해주세요"],
+                            "recommendations": recommendations,
+                            "performance_metrics": {
+                                "filtered_by_embedding_reasoning": True,
+                                "reasoning_score": round(reasoning_score or 0.0, 3),
+                                "business_tendency": round(pattern_analysis.get("business_tendency", 0), 3),
+                                "reasoning_detail": reasoning_detail or "분석 실패"
+                            }
+                        }
+                    else:
+                        # 임베딩 실패 시 기본 메시지
+                        return {
+                            "answer": "질문 분석에 실패했습니다. 다시 시도해주세요.",
+                            "key_points": ["기술적 오류 발생"],
+                            "recommendations": ["잠시 후 다시 시도해주세요"],
+                            "performance_metrics": {
+                                "error": "임베딩 생성 실패",
+                                "reasoning_score": 0.0
+                            }
+                        }
+                        
+            except Exception as _e:
+                logger.warning(f"[get_free_mode_cached_answer] 임베딩 추론 관련성 계산 실패: {_e}")
+                passed = False
+                
+        if not passed:
+            return {
+                "answer": "관련된 이야기만 답변이 가능합니다. (검색/호출 없음)",
+                "key_points": [],
+                "recommendations": [],
+                "performance_metrics": {
+                    "filtered_by_server": True,
+                    "filter_reason": "임베딩 추론 실패",
+                    "reasoning_score": round(reasoning_score or 0.0, 3)
+                }
+            }
+
+        # 2) 회사별 캐시 뉴스 검색 (캐시 우선)
+        cached = load_cached_news(target_company, max_items=6)
+        news_items: list[dict] = cached[:] if cached else []
+        # 캐시가 부족하면 GPT 키워드 생성 → RSS 수집으로 보강
+        min_needed = 2
+        if len(news_items) < min_needed:
+            try:
+                # GPT로 의도 키워드 생성
+                try:
+                    intent_keywords = extract_intent_keywords(
+                        my_company=my_company,
+                        my_position=my_position,
+                        my_industry=my_industry,
+                        target_company=target_company,
+                        target_position=target_position,
+                        target_industry=target_industry,
+                        prompt_type=3,
+                        extra_query=text_trim,
+                    )
+                except Exception:
+                    intent_keywords = []
+
+                # RSS 뉴스 보강
+                ext_news = await get_company_strategic_news(
+                    target_company,
+                    max_articles=3,
+                    my_company=my_company,
+                    my_position=my_position,
+                    my_industry=my_industry,
+                    target_name=target_name,
+                    target_position=target_position,
+                    target_industry=target_industry,
+                    prompt_type=None,
+                    intent_keywords=intent_keywords,
+                    user_message=text_trim,
+                    rss_query_limit=3,
+                    newsapi_keyword_limit=2,
+                )
+                if ext_news:
+                    news_items.extend(ext_news)
+            except Exception as _e:
+                logger.warning(f"[get_free_mode_cached_answer] RSS 보강 실패: {_e}")
+
+        if not news_items:
+            return {
+                "answer": "관련 뉴스를 찾지 못했습니다. 질문을 구체화하거나 크롤링 데이터를 갱신해 주세요.",
+                "key_points": [],
+                "recommendations": []
+            }
+        # 간단 요약 컨텍스트 구성(제목+요약만)
+        items = []
+        for it in news_items[:3]:
+            items.append({
+                'title': it.get('title', ''),
+                'summary': it.get('summary', it.get('description', '')),
+                'url': it.get('link', it.get('url', '')),
+            })
+        context = apply_token_budget(items, max_chars=1600)
+
+        # 3) LLM 1회 호출(JSON 강제)
+        client = _get_openai_client()
+        sys = "정보 요약 비서. 아래 컨텍스트만 근거로 한국어 JSON만 반환하세요. 불확실하면 불확실성을 명시하십시오. {\"answer\":..., \"key_points\":[...], \"recommendations\":[...]}"
+        user = f"질문: {text_trim}\n\n컨텍스트:\n{context}"
+        resp = await client.chat.completions.create(
+            messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}],
+            **FAST_RESPONSE_CONFIG,
+        )
+        content = resp.choices[0].message.content.strip()
+        # JSON 추출(간단)
+        if content.startswith("```"):
+            content = content.strip('`')
+            if '\n' in content:
+                content = content.split('\n', 1)[1]
+        if "{" in content and "}" in content:
+            content = content[content.find("{"): content.rfind("}")+1]
+        data = json.loads(content)
+        return data
+    except Exception as e:
+        logger.error(f"[get_free_mode_jsonl_answer] 실패: {e}")
+        return {
+            "answer": "JSONL 기반 답변 생성 실패",
+            "key_points": [],
+            "recommendations": [],
+            "performance_metrics": {"error": str(e)}
+        }
 @router.post("/company-issues")
 async def api_get_company_issues(payload: Dict[str, Any]):
     """기업 이슈 요약 API"""
     try:
-        # 기본값 설정
-        my_name = payload.get('my_name', '김영업')
-        my_company = payload.get('my_company', '삼성전자')
-        my_position = payload.get('my_position', 'CTO')
-        my_industry = payload.get('my_industry', '반도체 생산')
-        target_name = payload.get('target_name', '')
-        target_company = payload.get('target_company', '')
-        target_position = payload.get('target_position', '')
-        target_industry = payload.get('target_industry', '')
+        # 필수값 설정
+        my_name = payload.get('my_name')
+        my_company = payload.get('my_company')
+        my_position = payload.get('my_position')
+        my_industry = payload.get('my_industry')
         
-        if not target_company:
-            raise HTTPException(status_code=400, detail="상대방 회사명이 필요합니다.")
+        # 필수값 검증
+        if not my_name or not my_company:
+            raise HTTPException(status_code=400, detail="my_name과 my_company는 필수입니다.")
+        target_name = payload.get('target_name')
+        target_company = payload.get('target_company')
+        target_position = payload.get('target_position')
+        target_industry = payload.get('target_industry')
+        
+        # target 정보도 필수값 검증
+        if not target_name or not target_company:
+            raise HTTPException(status_code=400, detail="target_name과 target_company는 필수입니다.")
         
         result = await get_company_issues(
             my_name, my_company, my_position, my_industry,
@@ -2634,7 +2346,7 @@ async def api_get_company_issues(payload: Dict[str, Any]):
         raw_response = None
         if isinstance(result, dict):
             raw_response = result.get("raw_response")
-            # raw_response는 API 응답에만 포함하고, data에서는 제거
+            # raw_response는 API 응답에만 포함
             if "raw_response" in result:
                 del result["raw_response"]
         
@@ -2649,107 +2361,6 @@ async def api_get_company_issues(payload: Dict[str, Any]):
         logger.error(f"기업 이슈 API 호출 실패: {e}")
         raise HTTPException(status_code=500, detail=f"기업 이슈 조회 실패: {str(e)}")
 
-@router.post("/chatbot")
-async def api_get_chatbot_response(payload: Dict[str, Any]):
-    """챗봇 응답 API"""
-    try:
-        # 기본값 설정: 프론트가 타입을 보내지 않으면 자유채팅으로 간주(템플릿 없음)
-        prompt_type = payload.get('prompt_type')
-        my_name = payload.get('my_name', '김영업')
-        my_company = payload.get('my_company', '삼성전자')
-        my_position = payload.get('my_position', '팀장')
-        my_industry = payload.get('my_industry', '반도체 생산')
-        target_name = payload.get('target_name', '')
-        target_company = payload.get('target_company', '')
-        target_position = payload.get('target_position', '')
-        target_industry = payload.get('target_industry', '')
-        user_message = payload.get('user_message')  # 선택: 사용자가 직접 입력한 텍스트
-
-        # 프롬프트 타입이 비어있으면 자유채팅으로 처리(None 유지)
-        
-        if not target_company:
-            raise HTTPException(status_code=400, detail="상대방 회사명이 필요합니다.")
-
-        # 서버 단 관련성 판정: 메타/힌트 기반 키워드와 사용자 입력의 교집합 여부
-        if user_message:
-            # 관련성 게이트: 임베딩 기반(옵션) + 하이브리드 규칙
-            text_norm = re.sub(r"\s+", " ", (user_message or "").strip())
-            passed = False
-            reason = ""
-            if USE_EMBED_RELEVANCE:
-                try:
-                    # 메타 컨텍스트 문장 구성
-                    role_topics = derive_role_topics([my_position, target_position])
-                    type_hints = ", ".join(PROMPT_TYPE_HINTS.get(prompt_type, []))
-                    meta_sentence = " ".join([
-                        f"target_company:{target_company}",
-                        f"my_company:{my_company}",
-                        f"my_industry:{my_industry}",
-                        f"target_industry:{target_industry}",
-                        f"roles:{', '.join(role_topics)}",
-                        f"type_hints:{type_hints}",
-                    ])
-                    embeds = await _embed_texts([text_norm, meta_sentence])
-                    if len(embeds) == 2:
-                        sim = _cosine_similarity(embeds[0], embeds[1])
-                        logger.info(f"[api_get_chatbot_response] 임베딩 관련성 sim={sim:.3f}")
-                        if sim >= EMBED_RELEVANCE_MIN_SIM:
-                            passed = True
-                            reason = f"embed_sim>={EMBED_RELEVANCE_MIN_SIM}"
-                except Exception as _:
-                    logger.warning("[api_get_chatbot_response] 임베딩 관련성 계산 실패: 키워드 방식으로 폴백")
-            # 하이브리드 규칙: target_company 또는 target_name 포함 시 통과
-            if not passed and ((target_company and target_company in text_norm) or (target_name and target_name in text_norm)):
-                passed = True
-                reason = "target_company_or_name_in_text"
-            # 강화 규칙: REQUIRE_TARGET_COMPANY가 켜져 있으면 반드시 포함되어야 함
-            if REQUIRE_TARGET_COMPANY and target_company and target_company not in text_norm:
-                passed = False
-                reason = "require_target_company"
-            if not passed:
-                logger.info(f"[api_get_chatbot_response] 관련성 차단: reason={reason}")
-                return {
-                    "success": True,
-                    "data": {
-                        "answer": "관련된 이야기만 답변이 가능합니다. (검색/호출 없음)",
-                        "key_points": [],
-                        "recommendations": [],
-                        "raw_response": None,
-                        "performance_metrics": {
-                            "filtered_by_server": True,
-                            "filter_reason": reason
-                        }
-                    },
-                    "raw_response": None,
-                    "timestamp": datetime.utcnow().isoformat()
-                }
-        
-        result = await get_chatbot_response(
-            prompt_type, my_name, my_company, my_position, my_industry,
-            target_name, target_company, target_position, target_industry,
-            user_message=payload.get('user_message'),
-            allow_external=None
-        )
-        
-        # OpenAI 원본 응답 추출 (재시도 데코레이터에서 반환된 경우)
-        raw_response = None
-        if isinstance(result, dict):
-            raw_response = result.get("raw_response")
-            # raw_response는 API 응답에만 포함하고, data에서는 제거
-            if "raw_response" in result:
-                del result["raw_response"]
-        
-        return {
-            "success": True,
-            "data": result,
-            "raw_response": raw_response,
-            "timestamp": datetime.utcnow().isoformat()
-        }
-        
-    except Exception as e:
-        logger.error(f"챗봇 API 호출 실패: {e}")
-        raise HTTPException(status_code=500, detail=f"챗봇 응답 생성 실패: {str(e)}")
-
 @router.get("/cache/stats")
 async def get_cache_stats():
     """캐시 통계 정보 조회"""
@@ -2760,6 +2371,13 @@ async def get_cache_stats():
         # 캐시 통계 반환
         stats = response_cache.get_stats()
         stats['expired_cleared'] = expired_count
+        
+        # 추가 디버깅 정보
+        stats['debug_info'] = {
+            'cache_keys_sample': list(response_cache.cache.keys())[:5] if response_cache.cache else [],
+            'current_time': time.time(),
+            'auto_cleanup_active': True
+        }
         
         return {
             "success": True,
@@ -2809,3 +2427,125 @@ def health_check():
     }
 
 # ---- 뉴스 데이터 수집 API ----
+
+# ---- 임베딩 기반 추론 관련성 체크 ----
+async def _check_embedding_reasoning_relevance(
+    user_message: str,
+    target_company: str,
+    my_company: str,
+    my_industry: str,
+    target_industry: str
+) -> tuple[bool, float, str]:
+    """임베딩 기반 추론으로 관련성 평가"""
+    
+    try:
+        # 1) 사용자 질문 임베딩
+        question_embedding = await _embed_texts([user_message])
+        if not question_embedding:
+            return False, 0.0, "임베딩 생성 실패"
+        
+        # 2) 다양한 관련성 기준 텍스트들을 임베딩
+        relevance_criteria = [
+            # 높은 관련성 (가중치 1.0)
+            f"{target_company} 회사 정보",
+            f"{target_company} 비즈니스 전략",
+            f"{target_company} 시장 동향",
+            f"{target_company} 투자 분석",
+            
+            # 중간 관련성 (가중치 0.7)
+            f"{target_company} {target_industry} 업계",
+            f"{my_company} {target_company} 협력",
+            f"비즈니스 파트너십 {target_company}",
+            
+            # 낮은 관련성 (가중치 0.3)
+            f"일반적인 {target_industry} 정보",
+            f"시장 트렌드 분석",
+            f"경제 뉴스"
+        ]
+        
+        criteria_embeddings = await _embed_texts(relevance_criteria)
+        if not criteria_embeddings:
+            return False, 0.0, "기준 임베딩 생성 실패"
+        
+        # 3) 코사인 유사도 계산 및 가중 평균
+        similarities = []
+        weights = [1.0, 1.0, 1.0, 1.0, 0.7, 0.7, 0.7, 0.3, 0.3, 0.3]
+        
+        for i, criteria_emb in enumerate(criteria_embeddings):
+            sim = _cosine_similarity(question_embedding[0], criteria_emb)
+            weighted_sim = sim * weights[i]
+            similarities.append(weighted_sim)
+        
+        # 4) 가중 평균 유사도 계산
+        weighted_avg_sim = sum(similarities) / len(similarities)
+        
+        # 5) 추론 기반 점수 보정
+        reasoning_score = weighted_avg_sim
+        
+        # 6) 질문 유형별 추가 점수
+        question_type_bonus = 0.0
+        if any(word in user_message for word in ['이슈', '뉴스', '전략', '투자', '분석', '동향']):
+            question_type_bonus += 0.1
+        if '?' in user_message or '알려줘' in user_message or '어떻게' in user_message:
+            question_type_bonus += 0.05
+        
+        final_score = min(1.0, reasoning_score + question_type_bonus)
+        
+        # 7) 추론 결과 분석
+        reasoning_detail = f"가중평균유사도({weighted_avg_sim:.3f}) + 질문보너스({question_type_bonus:.3f})"
+        
+        logger.info(f"[_check_embedding_reasoning_relevance] 질문: '{user_message[:30]}...', 최종점수: {final_score:.3f}, 상세: {reasoning_detail}")
+        
+        return final_score >= 0.4, final_score, reasoning_detail
+        
+    except Exception as e:
+        logger.warning(f"임베딩 추론 관련성 계산 실패: {e}")
+        return False, 0.0, f"계산 오류: {str(e)}"
+
+async def _analyze_vector_patterns(
+    question_embedding: List[float],
+    target_company: str
+) -> dict:
+    """벡터 공간에서 질문 패턴 분석"""
+    
+    try:
+        # 다양한 질문 패턴을 벡터로 정의
+        pattern_embeddings = await _embed_texts([
+            "회사 정보 알려줘",
+            "최근 이슈 뭐야",
+            "투자 전략은?",
+            "시장 상황 어때",
+            "경쟁사 분석",
+            "날씨 어때",
+            "음식 추천해줘",
+            "영화 추천"
+        ])
+        
+        # 각 패턴과의 유사도 계산
+        pattern_scores = {}
+        for i, pattern_emb in enumerate(pattern_embeddings):
+            sim = _cosine_similarity(question_embedding, pattern_emb)
+            pattern_scores[f"pattern_{i}"] = sim
+        
+        # 비즈니스 관련 패턴 vs 일반 패턴 구분
+        business_patterns = [0, 1, 2, 3, 4]  # 인덱스
+        general_patterns = [5, 6, 7]
+        
+        business_score = sum(pattern_scores[f"pattern_{i}"] for i in business_patterns) / len(business_patterns)
+        general_score = sum(pattern_scores[f"pattern_{i}"] for i in general_patterns) / len(general_patterns)
+        
+        # 비즈니스 성향 점수
+        business_tendency = business_score / (business_score + general_score + 0.001)
+        
+        return {
+            "business_score": business_score,
+            "general_score": general_score,
+            "business_tendency": business_tendency,
+            "pattern_scores": pattern_scores
+        }
+        
+    except Exception as e:
+        logger.warning(f"벡터 패턴 분석 실패: {e}")
+        return {}
+
+# ---- API 엔드포인트들 ----

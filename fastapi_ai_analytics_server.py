@@ -56,9 +56,14 @@ def health():
 # --- 개발용 실행 ---
 if __name__ == "__main__":
     import uvicorn
+    import os
+    
+    # 환경변수에서 포트 가져오기 (기본값: 8002)
+    dev_port = int(os.getenv("DEV_PORT", "8002"))
+    
     uvicorn.run(
         "fastapi_ai_analytics_server:app",
         host="127.0.0.1",
-        port=8001,
+        port=dev_port,  # 환경변수로 포트 설정
         reload=True,
     )

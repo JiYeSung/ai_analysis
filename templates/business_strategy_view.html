@@ -395,7 +395,7 @@
                 </div>
                 <div class="input-group">
                     <label>내 직책</label>
-                    <input type="text" id="my_position" placeholder="직책책" value="CTO" />
+                    <input type="text" id="my_position" placeholder="직책" value="CTO" />
                 </div>
                 <div class="input-group">
                     <label>내 회사 업종</label>
@@ -496,7 +496,7 @@
             payload.user_message = text; // 자유채팅: prompt_type 미전송
             showLoading('답변을 생성하고 있습니다...');
             try{
-                const response = await fetch('/business-strategy/chatbot', {
+                const response = await fetch('/business-strategy/chatbot/free', {
                     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
                 });
                 const data = await response.json();
@@ -559,7 +559,7 @@
             showLoading(`${promptNames[promptType]}을 생성하고 있습니다...`);
             
             try {
-                const response = await fetch('/business-strategy/chatbot', {
+                const response = await fetch('/business-strategy/chatbot/templated', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify(payload)
@@ -663,9 +663,8 @@
             const headerTitle = promptNames[promptType] || '자유 채팅';
             let html = ``;
             if (!promptType) {
-                // 자유채팅: 자유형 답변만 표시
+                // 자유채팅: 자유형 답변만 표시 (헤더 없음)
                 html = `
-                    <h4>🤖 ${headerTitle}</h4>
                     <div class="response-section">
                         <p>${escapeHTML(data.answer || '응답이 없습니다.')}</p>
                     </div>

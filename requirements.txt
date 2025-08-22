@@ -38,3 +38,6 @@ pytz>=2023.3
 # Development tools
 pytest>=7.0.0
 black>=23.0.0
+
+# Template engine
+jinja2>=3.0.0
