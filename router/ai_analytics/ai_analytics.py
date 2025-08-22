@@ -1,9 +1,10 @@
-# router/business_strategy/business_strategy.py
+# router/ai_analytics/ai_analytics.py
 """
-Business Strategy Router - GPT-4o-mini 최적화 버전 (성능 개선)
+AI Analytics Router - 명함 기반 비즈니스 전략 분석 (GPT-4o-mini 최적화)
 
-- /business-strategy/company-issues : 기업 이슈 요약 (3개 이슈 + 통합 요약)
-- /business-strategy/chatbot : 챗봇 기능 (3개 프롬프트 템플릿)
+- /business-strategy/company-issues : 기업 이슈 요약 (명함 idx 기반)
+- /business-strategy/chatbot/templated : 템플릿 챗봇 (명함 idx 기반)  
+- /business-strategy/chatbot/free : 자유 챗봇 (명함 idx 기반)
 
 성능 개선 사항:
 1. 병렬 처리: 개별 기사 요약을 동시에 처리
@@ -46,7 +47,7 @@ from urllib.parse import urlparse
 import re
 import re as _re_for_company
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends, Header
 from pydantic import BaseModel, Field
 from openai import AsyncOpenAI
 import numpy as np
@@ -54,6 +55,10 @@ import httpx
 from rag.simple import (
     apply_token_budget,
 )
+from db.navi.userinfo.crud import get_biz_card_info
+
+# JWT 인증 모듈 import
+from auth.jwt_decode import decode_jwt
 
 # 로거 설정
 logger = logging.getLogger(__name__)
@@ -67,7 +72,45 @@ if not logger.handlers:
     console_handler.setFormatter(formatter)
     logger.addHandler(console_handler)
 
-
+# ---- JWT 인증 의존성 함수 ----
+async def verify_api_key(user_api_key: str = Header(..., alias="User-Api-Key")) -> str:
+    """
+    User-Api-Key 헤더를 검증하고 userIdx를 반환하는 의존성 함수
+    
+    Args:
+        user_api_key: User-Api-Key 헤더 값
+        
+    Returns:
+        str: 검증된 userIdx
+        
+    Raises:
+        HTTPException: 인증 실패 시
+    """
+    try:
+        # JWT 토큰 디코딩 (서명 검증 없이 디코딩)
+        import jwt
+        
+        if not user_api_key:
+            raise HTTPException(status_code=401, detail="User-Api-Key 헤더가 필요합니다.")
+        
+        # JWT 토큰 디코딩
+        decoded_token = jwt.decode(user_api_key, options={"verify_signature": False})
+        
+        # userIdx 값 추출
+        user_idx = decoded_token.get("userIdx")
+        if not user_idx:
+            raise HTTPException(status_code=401, detail="JWT에 userIdx가 없습니다.")
+        
+        logger.info(f"API 키 인증 성공: userIdx={user_idx}")
+        return str(user_idx)
+        
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="JWT 토큰이 만료되었습니다.")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="유효하지 않은 JWT 토큰입니다.")
+    except Exception as e:
+        logger.error(f"API 키 인증 실패: {e}")
+        raise HTTPException(status_code=401, detail=f"인증 실패: {str(e)}")
 
 # ---- 시스템 리소스 로깅 유틸리티 ----
 def _get_system_resource_snapshot() -> Dict[str, Any]:
@@ -268,75 +311,50 @@ except Exception:
     pass  # 이미 실행 중인 경우 무시
 
 # ---- Pydantic 모델 정의 ----
-class UserInfoModel(BaseModel):
-    """사용자 정보 모델"""
-    my_name: str = Field(..., description="내 이름", example="김영업")
-    my_company: str = Field(..., description="내 회사명", example="삼성전자")
-    my_position: str = Field(..., description="내 직책", example="CTO")
-    my_industry: str = Field(..., description="내 회사 업종", example="반도체 생산")
+class BizCardRequest(BaseModel):
+    """명함 기반 요청 모델"""
+    my_biz_card_idx: int = Field(..., description="내 명함 인덱스", example=123, gt=0)
+    target_biz_card_idx: int = Field(..., description="상대방 명함 인덱스", example=456, gt=0)
 
-class TargetInfoModel(BaseModel):
-    """상대방 정보 모델"""
-    target_name: str = Field(..., description="상대방 이름", example="박매니저")
-    target_company: str = Field(..., description="상대방 회사명", example="SK하이닉스")
-    target_position: str = Field(..., description="상대방 직책", example="CTO")
-    target_industry: str = Field(..., description="상대방 회사 업종", example="반도체 생산")
+# ---- 메인 요청 모델 (명함 기반) ----
 
-class CompanyIssuesRequest(UserInfoModel, TargetInfoModel):
-    """기업 이슈 분석 요청 모델"""
+class CompanyIssuesBizCardRequest(BizCardRequest):
+    """기업 이슈 분석 요청 모델 (명함 기반)"""
     
     class Config:
         json_schema_extra = {
             "example": {
-                "my_name": "김영업",
-                "my_company": "삼성전자",
-                "my_position": "CTO",
-                "my_industry": "반도체 생산",
-                "target_name": "박매니저",
-                "target_company": "SK하이닉스",
-                "target_position": "CTO",
-                "target_industry": "반도체 생산"
+                "my_biz_card_idx": 123,
+                "target_biz_card_idx": 456
             }
         }
 
-class ChatbotTemplatedRequest(UserInfoModel, TargetInfoModel):
-    """템플릿 챗봇 요청 모델"""
+
+
+class ChatbotTemplatedBizCardRequest(BizCardRequest):
+    """템플릿 챗봇 요청 모델 (명함 기반)"""
     prompt_type: int = Field(..., description="프롬프트 타입 (1: 관계구축, 2: 거래전략, 3: 전략분석)", example=1)
     
     class Config:
         json_schema_extra = {
             "example": {
                 "prompt_type": 1,
-                "my_name": "김영업",
-                "my_company": "삼성전자",
-                "my_position": "CTO",
-                "my_industry": "반도체 생산",
-                "target_name": "박매니저",
-                "target_company": "SK하이닉스",
-                "target_position": "CTO",
-                "target_industry": "반도체 생산"
+                "my_biz_card_idx": 123,
+                "target_biz_card_idx": 456
             }
         }
 
-class ChatbotFreeRequest(UserInfoModel):
-    """자유 챗봇 요청 모델"""
-    target_company: str = Field(..., description="상대방 회사명 (필수)", example="SK하이닉스")
-    target_name: str = Field("", description="상대방 이름 (선택)", example="박매니저")
-    target_position: str = Field("", description="상대방 직책 (선택)", example="CTO")
-    target_industry: str = Field("", description="상대방 회사 업종 (선택)", example="반도체 생산")
+
+
+class ChatbotFreeBizCardRequest(BizCardRequest):
+    """자유 챗봇 요청 모델 (명함 기반)"""
     user_message: str = Field(..., description="자유 질문 메시지", example="SK하이닉스 최근 이슈 알려줘")
     
     class Config:
         json_schema_extra = {
             "example": {
-                "my_name": "김영업",
-                "my_company": "삼성전자",
-                "my_position": "CTO",
-                "my_industry": "반도체 생산",
-                "target_company": "SK하이닉스",
-                "target_name": "박매니저",
-                "target_position": "CTO",
-                "target_industry": "반도체 생산",
+                "my_biz_card_idx": 123,
+                "target_biz_card_idx": 456,
                 "user_message": "SK하이닉스 최근 이슈 알려줘"
             }
         }
@@ -367,35 +385,41 @@ class ChatbotResponse(BaseModel):
 
 # 라우터 인스턴스
 router = APIRouter(prefix="/business-strategy", tags=["business-strategy"])
-# ---- 분리된 챗봇 엔드포인트 ----
-@router.post("/chatbot/free", summary="자유 챗봇", description="사용자 질문에 대해 뉴스 기반으로 자유형 답변을 제공합니다.", response_model=ChatbotResponse)
-async def api_get_chatbot_response_free(request: ChatbotFreeRequest) -> ChatbotResponse:
+# ---- 명함 기반 API 엔드포인트들 (메인) ----
+@router.post("/chatbot/free", summary="자유 챗봇", description="명함 인덱스를 통해 사용자 질문에 대해 뉴스 기반으로 자유형 답변을 제공합니다.", response_model=ChatbotResponse)
+async def api_get_chatbot_response_free(
+    request: ChatbotFreeBizCardRequest,
+    user_idx: str = Depends(verify_api_key)
+) -> ChatbotResponse:
+    """명함 기반 자유 챗봇 API"""
     try:
-        # Pydantic 모델에서 자동으로 검증됨
-        my_name = request.my_name
-        my_company = request.my_company
-        my_position = request.my_position
-        my_industry = request.my_industry
-        target_name = request.target_name
-        target_company = request.target_company
-        target_position = request.target_position
-        target_industry = request.target_industry
-        user_message = request.user_message
+        # 명함 인덱스 필수값 검증
+        if not request.my_biz_card_idx or not request.target_biz_card_idx:
+            raise HTTPException(status_code=400, detail="명함 인덱스는 필수값입니다.")
+        
+        if request.my_biz_card_idx <= 0 or request.target_biz_card_idx <= 0:
+            raise HTTPException(status_code=400, detail="유효하지 않은 명함 인덱스입니다.")
+        
+        # 명함 인덱스로부터 사용자 정보 추출
+        my_user_info, target_user_info = convert_biz_card_request_to_user_info(
+            request.my_biz_card_idx, 
+            request.target_biz_card_idx
+        )
+        
+        if not my_user_info.get("my_company") or not target_user_info.get("target_company"):
+            raise HTTPException(status_code=400, detail="명함 정보를 찾을 수 없습니다.")
 
-        # 자유모드에서도 임베딩 기반 관련성 게이트 적용(문자열 규칙 없이 임베딩만 사용)
-
-
-        # 자유모드: 관련성 통과 시 크롤링 캐시(news_store.json)만 조회하여 답변 생성
+        # 자유모드에서도 임베딩 기반 관련성 게이트 적용
         result = await get_free_mode_cached_answer(
-            my_name=my_name,
-            my_company=my_company,
-            my_position=my_position,
-            my_industry=my_industry,
-            target_name=target_name,
-            target_company=target_company,
-            target_position=target_position,
-            target_industry=target_industry,
-            user_message=user_message or "",
+            my_name=my_user_info["my_name"],
+            my_company=my_user_info["my_company"],
+            my_position=my_user_info["my_position"],
+            my_industry=my_user_info["my_industry"],
+            target_name=target_user_info["target_name"],
+            target_company=target_user_info["target_company"],
+            target_position=target_user_info["target_position"],
+            target_industry=target_user_info["target_industry"],
+            user_message=request.user_message or "",
         )
 
         raw_response = None
@@ -412,34 +436,45 @@ async def api_get_chatbot_response_free(request: ChatbotFreeRequest) -> ChatbotR
         }
 
     except Exception as e:
-        logger.error(f"자유채팅 API 호출 실패: {e}")
+        logger.error(f"명함 기반 자유채팅 API 호출 실패: {e}")
         raise HTTPException(status_code=500, detail=f"자유채팅 응답 생성 실패: {str(e)}")
 
 
-@router.post("/chatbot/templated", summary="템플릿 챗봇", description="프롬프트 타입에 따라 관계구축, 거래전략, 전략분석 답변을 제공합니다.", response_model=ChatbotResponse)
-async def api_get_chatbot_response_templated(request: ChatbotTemplatedRequest) -> ChatbotResponse:
+
+
+@router.post("/chatbot/templated", summary="템플릿 챗봇", description="명함 인덱스를 통해 프롬프트 타입에 따라 관계구축, 거래전략, 전략분석 답변을 제공합니다.", response_model=ChatbotResponse)
+async def api_get_chatbot_response_templated(
+    request: ChatbotTemplatedBizCardRequest,
+    user_idx: str = Depends(verify_api_key)
+) -> ChatbotResponse:
+    """명함 기반 템플릿 챗봇 API"""
     try:
-        # Pydantic 모델에서 자동으로 검증됨
-        prompt_type = request.prompt_type
-        my_name = request.my_name
-        my_company = request.my_company
-        my_position = request.my_position
-        my_industry = request.my_industry
-        target_name = request.target_name
-        target_company = request.target_company
-        target_position = request.target_position
-        target_industry = request.target_industry
+        # 명함 인덱스 필수값 검증
+        if not request.my_biz_card_idx or not request.target_biz_card_idx:
+            raise HTTPException(status_code=400, detail="명함 인덱스는 필수값입니다.")
+        
+        if request.my_biz_card_idx <= 0 or request.target_biz_card_idx <= 0:
+            raise HTTPException(status_code=400, detail="유효하지 않은 명함 인덱스입니다.")
+        
+        # 명함 인덱스로부터 사용자 정보 추출
+        my_user_info, target_user_info = convert_biz_card_request_to_user_info(
+            request.my_biz_card_idx, 
+            request.target_biz_card_idx
+        )
+        
+        if not my_user_info.get("my_company") or not target_user_info.get("target_company"):
+            raise HTTPException(status_code=400, detail="명함 정보를 찾을 수 없습니다.")
 
         result = await get_chatbot_response(
-            prompt_type=prompt_type,
-            my_name=my_name,
-            my_company=my_company,
-            my_position=my_position,
-            my_industry=my_industry,
-            target_name=target_name,
-            target_company=target_company,
-            target_position=target_position,
-            target_industry=target_industry,
+            prompt_type=request.prompt_type,
+            my_name=my_user_info["my_name"],
+            my_company=my_user_info["my_company"],
+            my_position=my_user_info["my_position"],
+            my_industry=my_user_info["my_industry"],
+            target_name=target_user_info["target_name"],
+            target_company=target_user_info["target_company"],
+            target_position=target_user_info["target_position"],
+            target_industry=target_user_info["target_industry"],
             user_message=None,
             allow_external=TEMPLATED_ALLOW_EXTERNAL,
         )
@@ -458,8 +493,70 @@ async def api_get_chatbot_response_templated(request: ChatbotTemplatedRequest) -
         }
 
     except Exception as e:
-        logger.error(f"템플릿 챗봇 API 호출 실패: {e}")
+        logger.error(f"명함 기반 템플릿 챗봇 API 호출 실패: {e}")
         raise HTTPException(status_code=500, detail=f"템플릿 챗봇 응답 생성 실패: {str(e)}")
+
+
+
+# ---- 명함 정보 조회 유틸리티 ----
+def get_user_info_from_biz_card(biz_card_idx: int) -> dict:
+    """명함 인덱스로부터 사용자 정보 추출"""
+    try:
+        biz_info = get_biz_card_info(biz_card_idx)
+        if not biz_info:
+            logger.warning(f"명함 정보를 찾을 수 없습니다: bizCardIdx={biz_card_idx}")
+            return {}
+        
+        # 필수 필드 확인 (이름과 기업명은 필수, 직책과 업종은 선택)
+        name = biz_info.get("name")
+        company = biz_info.get("company")
+        
+        if not name or not company:
+            logger.warning(f"필수 정보 누락: bizCardIdx={biz_card_idx}, name={name}, company={company}")
+            return {}
+        
+        logger.info(f"명함 정보 조회 성공: bizCardIdx={biz_card_idx}, name={name}, company={company}, position={biz_info.get('position')}, industry={biz_info.get('industry')}")
+        
+        return {
+            "name": name,
+            "company": company,
+            "position": biz_info.get("position", ""),  # 선택사항
+            "industry": biz_info.get("industry", ""),  # 선택사항
+            "cmpIdx": biz_info.get("cmpIdx", "")
+        }
+    except Exception as e:
+        logger.error(f"명함 정보 조회 실패: bizCardIdx={biz_card_idx}, error={e}")
+        return {}
+
+def convert_biz_card_request_to_user_info(my_biz_card_idx: int, target_biz_card_idx: int) -> tuple[dict, dict]:
+    """명함 인덱스를 기존 사용자 정보 형태로 변환"""
+    try:
+        my_info = get_user_info_from_biz_card(my_biz_card_idx)
+        target_info = get_user_info_from_biz_card(target_biz_card_idx)
+        
+        # 필수 정보가 없는 경우 빈 딕셔너리 반환
+        if not my_info or not target_info:
+            logger.error(f"필수 명함 정보 누락: my_biz_card_idx={my_biz_card_idx}, target_biz_card_idx={target_biz_card_idx}")
+            return {}, {}
+        
+        my_user_info = {
+            "my_name": my_info.get("name", ""),
+            "my_company": my_info.get("company", ""),
+            "my_position": my_info.get("position", ""),
+            "my_industry": my_info.get("industry", "")
+        }
+        
+        target_user_info = {
+            "target_name": target_info.get("name", ""),
+            "target_company": target_info.get("company", ""),
+            "target_position": target_info.get("position", ""),
+            "target_industry": target_info.get("industry", "")
+        }
+        
+        return my_user_info, target_user_info
+    except Exception as e:
+        logger.error(f"명함 정보 변환 실패: my_biz_card_idx={my_biz_card_idx}, target_biz_card_idx={target_biz_card_idx}, error={e}")
+        return {}, {}
 
 # ---- 환경 변수 파서 ----
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -577,25 +674,53 @@ async def remove_duplicate_news_embeddings(
     """
     if not articles:
         return []
+    
+    print(f"🔍 중복제거 시작: 총 {len(articles)}개 기사, max_items={max_items}, threshold={similarity_threshold}")
+    
     capped = articles[:max_items]
     texts = [build_article_text_for_embedding(a) for a in capped]
+    
+    # 텍스트 디버깅
+    for i, text in enumerate(texts):
+        print(f"  기사 {i}: 텍스트 길이={len(text)}, 미리보기={text[:100]}...")
+    
     embeds = await _embed_texts(texts)
+    print(f"📊 임베딩 생성 완료: {len(embeds)}개")
 
     kept_indices: List[int] = []
     for idx, emb in enumerate(embeds):
+        print(f"🔍 기사 {idx} 처리 중...")
+        
+        # 첫 번째 기사는 무조건 보존
+        if idx == 0:
+            print(f"    ✅ 첫 번째 기사이므로 무조건 보존")
+            kept_indices.append(idx)
+            continue
+        
         is_duplicate = False
+        
         for kept_idx in kept_indices:
             sim = _cosine_similarity(emb, embeds[kept_idx])
+            print(f"    vs 기사 {kept_idx}: 유사도={sim:.3f}")
             if sim >= similarity_threshold:
+                print(f"    ❌ 중복으로 판단 (유사도 {sim:.3f} >= {similarity_threshold})")
                 is_duplicate = True
                 break
+        
         if not is_duplicate:
+            print(f"    ✅ 보존 (중복 아님)")
             kept_indices.append(idx)
+        else:
+            print(f"    ❌ 제거 (중복)")
 
+    print(f"📊 중복제거 결과: {len(kept_indices)}개 보존됨")
+    
     # 순서 유지하며 보존된 기사만 반환 + max_items 이후 항목은 그대로 시도(보수적)
     deduped = [capped[i] for i in kept_indices]
     if len(articles) > max_items:
         deduped.extend(articles[max_items:])
+        print(f"📊 max_items 이후 {len(articles) - max_items}개 추가: 총 {len(deduped)}개")
+    
     return deduped
 
 def _unique_ordered(items: List[str]) -> List[str]:
@@ -1941,7 +2066,7 @@ async def get_real_news_from_rss(
             logger.info(f"[get_real_news_from_rss] RSS 시도 {attempt + 1}: {len(filtered_articles)}개 기사 수집 (누적: {len(all_articles)}개, 검색어: {query}, 기간: {years_back}년)")
             
             # 중복 제거 및 필터링 (휴리스틱 1차)
-            unique_articles = remove_duplicate_news(all_articles, company_name, similarity_threshold)
+            unique_articles = await remove_duplicate_news(all_articles, company_name, similarity_threshold)
             
             # 2차: 임베딩 기반 중복 제거(옵션)
             if USE_EMBED_DEDUP and unique_articles:
@@ -2062,13 +2187,27 @@ async def get_company_strategic_news(
                     f"{company_name} 신규사업"
                 ])
                 
+                logger.info(f"[get_company_strategic_news] 검색어 생성 완료: {len(strategic_queries)}개")
+                for i, query in enumerate(strategic_queries):
+                    logger.info(f"  검색어 {i+1}: {query}")
+                
                 async def collect_rss_news(query: str):
                     """개별 검색어별 RSS 뉴스 수집 (날짜 필드 탐지 포함)"""
                     try:
                         rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=ko&gl=KR&ceid=KR:ko"
+                        logger.info(f"[collect_rss_news] RSS URL 요청: {rss_url}")
                         entries = await _fetch_rss_entries(rss_url)
+                        logger.info(f"[collect_rss_news] RSS 응답: {len(entries)}개 항목")
                         articles = entries[:3]
                         logger.info(f"RSS 검색어 '{query}' 뉴스 수집: {len(articles)}개")
+                        
+                        # 각 기사의 기본 정보 로깅
+                        for i, article in enumerate(articles):
+                            title = getattr(article, 'title', 'N/A') or 'N/A'
+                            url = getattr(article, 'link', 'N/A') or 'N/A'
+                            published = getattr(article, 'published', 'N/A') or 'N/A'
+                            logger.info(f"  기사 {i+1}: 제목='{title[:50]}...', URL={url[:50]}..., 발행일={published}")
+                        
                         return articles
                     except Exception as e:
                         logger.warning(f"RSS 검색어 '{query}' 수집 실패: {e}")
@@ -2082,18 +2221,34 @@ async def get_company_strategic_news(
                 if isinstance(rss_limit_override, int):
                     limited_queries = strategic_queries[:max(1, rss_limit_override)]
                 logger.info(f"[get_company_strategic_news] RSS 쿼리 제한: {len(limited_queries)}/{len(strategic_queries)} (type={prompt_type})")
+                
+                # 실제 사용할 쿼리들 로깅
+                for i, query in enumerate(limited_queries):
+                    logger.info(f"  실제 사용 쿼리 {i+1}: {query}")
+                
                 rss_tasks = [collect_rss_news(query) for query in limited_queries]
                 rss_results = await asyncio.gather(*rss_tasks, return_exceptions=True)
                 
                 # 성공한 결과만 필터링
-                for result in rss_results:
+                for i, result in enumerate(rss_results):
                     if isinstance(result, list):
+                        logger.info(f"[get_company_strategic_news] 쿼리 {i+1} 결과: {len(result)}개 기사")
                         all_strategic_articles.extend(result)
                     elif isinstance(result, Exception):
-                        logger.warning(f"RSS 병렬 처리 중 예외 발생: {result}")
+                        logger.warning(f"RSS 병렬 처리 중 예외 발생 (쿼리 {i+1}): {result}")
                 
                 logger.info(f"[get_company_strategic_news] RSS 병렬 처리 완료: {len(all_strategic_articles)}개 기사 수집")
-
+                
+                # 수집된 기사들의 상세 정보 로깅
+                if all_strategic_articles:
+                    logger.info(f"[get_company_strategic_news] 수집된 기사 상세:")
+                    for i, article in enumerate(all_strategic_articles):
+                        title = getattr(article, 'title', 'N/A') or 'N/A'
+                        url = getattr(article, 'link', 'N/A') or 'N/A'
+                        published = getattr(article, 'published', 'N/A') or 'N/A'
+                        logger.info(f"  수집기사 {i+1}: 제목='{title[:50]}...', URL={url[:50]}..., 발행일={published}")
+                else:
+                    logger.warning(f"[get_company_strategic_news] RSS에서 기사를 전혀 수집하지 못했습니다!")
 
                 
             except Exception as e:
@@ -2101,13 +2256,44 @@ async def get_company_strategic_news(
         
         # 3단계: 중복 제거 및 필터링
         if all_strategic_articles:
+            logger.info(f"[get_company_strategic_news] 중복제거 시작: {len(all_strategic_articles)}개 기사")
             similarity_threshold = float(os.getenv("NEWS_SIMILARITY_THRESHOLD", "0.3"))
-            unique_articles = remove_duplicate_news(all_strategic_articles, company_name, similarity_threshold)
+            logger.info(f"[get_company_strategic_news] 유사도 임계값: {similarity_threshold}")
+            
+            # 1차 중복제거 전 기사 정보 로깅
+            logger.info(f"[get_company_strategic_news] 1차 중복제거 전 기사들:")
+            for i, article in enumerate(all_strategic_articles):
+                title = getattr(article, 'title', 'N/A') or 'N/A'
+                logger.info(f"  1차전 기사 {i+1}: {title[:50]}...")
+            
+            unique_articles = await remove_duplicate_news(all_strategic_articles, company_name, similarity_threshold)
+            logger.info(f"[get_company_strategic_news] 1차 중복제거 후: {len(unique_articles)}개 기사")
+            
+            # 1차 중복제거 후 기사 정보 로깅
+            if unique_articles:
+                logger.info(f"[get_company_strategic_news] 1차 중복제거 후 기사들:")
+                for i, article in enumerate(unique_articles):
+                    title = getattr(article, 'title', 'N/A') or 'N/A'
+                    logger.info(f"  1차후 기사 {i+1}: {title[:50]}...")
+            else:
+                logger.warning(f"[get_company_strategic_news] 1차 중복제거에서 모든 기사가 제거되었습니다!")
+            
             # 임베딩 기반 중복 제거(옵션)
             if USE_EMBED_DEDUP and unique_articles:
                 try:
+                    logger.info(f"[get_company_strategic_news] 2차 임베딩 중복제거 시작: {len(unique_articles)}개 기사")
                     unique_articles = await remove_duplicate_news_embeddings(unique_articles)
                     logger.info(f"임베딩 기반 중복 제거(전략) 적용 후: {len(unique_articles)}개")
+                    
+                    # 2차 중복제거 후 기사 정보 로깅
+                    if unique_articles:
+                        logger.info(f"[get_company_strategic_news] 2차 중복제거 후 기사들:")
+                        for i, article in enumerate(unique_articles):
+                            title = getattr(article, 'title', 'N/A') or 'N/A'
+                            logger.info(f"  2차후 기사 {i+1}: {title[:50]}...")
+                    else:
+                        logger.warning(f"[get_company_strategic_news] 2차 중복제거에서 모든 기사가 제거되었습니다!")
+                        
                 except Exception as embed_err:
                     logger.warning(f"임베딩 중복 제거(전략) 실패: {embed_err}")
             
@@ -2120,7 +2306,7 @@ async def get_company_strategic_news(
             logger.info(f"전략적 뉴스 수집 완료: {len(unique_articles)}개 고유 기사 (병렬 처리 적용)")
             return unique_articles[:max_articles]
         else:
-            logger.warning(f"{company_name} 전략적 뉴스 수집 실패")
+            logger.warning(f"[get_company_strategic_news] RSS에서 기사를 수집하지 못했습니다: {company_name}")
             return []
             
     except Exception as e:
@@ -2129,53 +2315,7 @@ async def get_company_strategic_news(
 
 
 
-def remove_duplicate_news(articles: list, company_name: str, similarity_threshold: float = 0.7) -> list:
-    """뉴스 중복 제거 및 필터링 (개선된 버전)"""
-    unique_articles = []
-    seen_titles = set()
-    seen_urls = set()
-    seen_content_hashes = set()
-    
-    for article in articles:
-        # 기본 정보 추출
-        title = article.get('title', '').strip()
-        url = article.get('url', article.get('link', '')).strip()
-        content_text = (article.get('summary') or article.get('description') or '').strip()
-        
-        # 제목 길이 완화(10→5) 및 회사명 포함 조건 완화(제목 또는 본문)
-        if len(title) < 5 or (company_name not in title and company_name not in content_text):
-            continue
-        
-        # 1. URL 기반 중복 제거 (가장 정확)
-        if url in seen_urls:
-            continue
-        
-        # 2. 제목 기반 중복 제거 (정규화된 제목)
-        normalized_title = normalize_title(title)
-        if normalized_title in seen_titles:
-            continue
-        
-        # 3. 내용 기반 중복 제거 (내용 해시)
-        content = article.get('summary', article.get('description', ''))
-        if content:
-            content_hash = hash_content(content)
-            if content_hash in seen_content_hashes:
-                continue
-        
-        # 4. 유사도 기반 중복 제거 (제목 유사도)
-        if is_similar_to_existing(title, [a.get('title', '') for a in unique_articles], similarity_threshold):
-            continue
-        
-        # 유효한 기사인지 확인
-        if title and url and len(title) > 10:
-            unique_articles.append(article)
-            seen_titles.add(normalized_title)
-            seen_urls.add(url)
-            if content:
-                seen_content_hashes.add(content_hash)
-    
-    logger.info(f"중복 제거 후 {len(unique_articles)}개 고유 기사 남음 (원본: {len(articles)}개)")
-    return unique_articles
+
 
 def normalize_title(title: str) -> str:
     """제목을 정규화하여 중복 제거 정확도 향상"""
@@ -2399,30 +2539,52 @@ async def get_free_mode_cached_answer(
             "recommendations": [],
             "performance_metrics": {"error": str(e)}
         }
-@router.post("/company-issues", summary="기업 이슈 분석", description="상대방 회사의 최신 이슈를 분석하여 미팅 준비용 정보를 제공합니다.", response_model=CompanyIssuesResponse)
-async def api_get_company_issues(request: CompanyIssuesRequest) -> CompanyIssuesResponse:
-    """기업 이슈 요약 API"""
+# ---- 명함 기반 API 엔드포인트들 (메인) ----
+@router.post("/company-issues", summary="기업 이슈 분석", description="명함 인덱스를 통해 상대방 회사의 최신 이슈를 분석하여 미팅 준비용 정보를 제공합니다.", response_model=CompanyIssuesResponse)
+async def api_get_company_issues(
+    request: CompanyIssuesBizCardRequest,
+    user_idx: str = Depends(verify_api_key)
+) -> CompanyIssuesResponse:
+    """명함 기반 기업 이슈 요약 API"""
     try:
-        # Pydantic 모델에서 자동으로 검증됨
-        my_name = request.my_name
-        my_company = request.my_company
-        my_position = request.my_position
-        my_industry = request.my_industry
-        target_name = request.target_name
-        target_company = request.target_company
-        target_position = request.target_position
-        target_industry = request.target_industry
+        # 명함 인덱스 필수값 검증
+        if not request.my_biz_card_idx or not request.target_biz_card_idx:
+            raise HTTPException(status_code=400, detail="명함 인덱스는 필수값입니다.")
         
-        result = await get_company_issues(
-            my_name, my_company, my_position, my_industry,
-            target_name, target_company, target_position, target_industry,
+        if request.my_biz_card_idx <= 0 or request.target_biz_card_idx <= 0:
+            raise HTTPException(status_code=400, detail="유효하지 않은 명함 인덱스입니다.")
+        
+        # 명함 인덱스로부터 사용자 정보 추출
+        my_user_info, target_user_info = convert_biz_card_request_to_user_info(
+            request.my_biz_card_idx, 
+            request.target_biz_card_idx
         )
         
-        # OpenAI 원본 응답 추출 (재시도 데코레이터에서 반환된 경우)
+        # 필수 정보 검증 (이름과 기업명만 필수, 직책과 업종은 선택)
+        if not my_user_info or not target_user_info:
+            raise HTTPException(status_code=400, detail="명함 정보를 찾을 수 없습니다.")
+        
+        if not my_user_info.get("my_name") or not my_user_info.get("my_company"):
+            raise HTTPException(status_code=400, detail="내 명함 정보가 불완전합니다. 이름과 기업명이 필요합니다.")
+        
+        if not target_user_info.get("target_name") or not target_user_info.get("target_company"):
+            raise HTTPException(status_code=400, detail="상대방 명함 정보가 불완전합니다. 이름과 기업명이 필요합니다.")
+        
+        # 직책과 업종이 없는 경우 빈 문자열로 처리
+        my_position = my_user_info.get("my_position", "")
+        my_industry = my_user_info.get("my_industry", "")
+        target_position = target_user_info.get("target_position", "")
+        target_industry = target_user_info.get("target_industry", "")
+        
+        result = await get_company_issues(
+            my_user_info["my_name"], my_user_info["my_company"], my_position, my_industry,
+            target_user_info["target_name"], target_user_info["target_company"], target_position, target_industry,
+        )
+        
+        # OpenAI 원본 응답 추출
         raw_response = None
         if isinstance(result, dict):
             raw_response = result.get("raw_response")
-            # raw_response는 API 응답에만 포함
             if "raw_response" in result:
                 del result["raw_response"]
         
@@ -2434,11 +2596,13 @@ async def api_get_company_issues(request: CompanyIssuesRequest) -> CompanyIssues
         }
         
     except Exception as e:
-        logger.error(f"기업 이슈 API 호출 실패: {e}")
+        logger.error(f"명함 기반 기업 이슈 API 호출 실패: {e}")
         raise HTTPException(status_code=500, detail=f"기업 이슈 조회 실패: {str(e)}")
 
+
+
 @router.get("/cache/stats")
-async def get_cache_stats():
+async def get_cache_stats(user_idx: str = Depends(verify_api_key)):
     """캐시 통계 정보 조회"""
     try:
         # 만료된 캐시 정리
@@ -2466,7 +2630,7 @@ async def get_cache_stats():
         raise HTTPException(status_code=500, detail=f"캐시 통계 조회 실패: {str(e)}")
 
 @router.delete("/cache/clear")
-async def clear_cache():
+async def clear_cache(user_idx: str = Depends(verify_api_key)):
     """캐시 전체 삭제"""
     try:
         # 만료된 캐시 정리
@@ -2501,6 +2665,35 @@ def health_check():
         "service": "business-strategy",
         "timestamp": datetime.utcnow().isoformat()
     }
+
+# ---- 테스트용 엔드포인트 ----
+@router.get("/test/biz-card/{biz_card_idx}")
+async def test_biz_card_info(
+    biz_card_idx: int,
+    user_idx: str = Depends(verify_api_key)
+):
+    """명함 정보 조회 테스트"""
+    try:
+        if biz_card_idx <= 0:
+            raise HTTPException(status_code=400, detail="유효하지 않은 명함 인덱스입니다.")
+        
+        biz_info = get_user_info_from_biz_card(biz_card_idx)
+        
+        if not biz_info:
+            raise HTTPException(status_code=404, detail="명함 정보를 찾을 수 없습니다.")
+        
+        return {
+            "success": True,
+            "biz_card_idx": biz_card_idx,
+            "data": biz_info,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"명함 정보 테스트 실패: {e}")
+        raise HTTPException(status_code=500, detail=f"명함 정보 조회 실패: {str(e)}")
 
 # ---- 뉴스 데이터 수집 API ----
 
@@ -2625,3 +2818,146 @@ async def _analyze_vector_patterns(
         return {}
 
 # ---- API 엔드포인트들 ----
+
+async def check_company_relevance_with_embedding(
+    title: str, 
+    content: str, 
+    company_name: str,
+    similarity_threshold: float = 0.3
+) -> tuple[bool, str, float]:
+    """회사명 관련성을 임베딩 기반 코사인 유사도로 확인"""
+    try:
+        # 회사명과 기사 내용을 임베딩
+        company_embedding = await _embed_texts([company_name])
+        article_text = f"{title} {content}"
+        article_embedding = await _embed_texts([article_text])
+        
+        if not company_embedding or not article_embedding:
+            return False, "임베딩 생성 실패", 0.0
+        
+        # 코사인 유사도 계산
+        similarity = _cosine_similarity(company_embedding[0], article_embedding[0])
+        
+        # 임계값 이상이면 관련성 있음
+        is_relevant = similarity >= similarity_threshold
+        
+        reason = f"코사인 유사도: {similarity:.3f} (임계값: {similarity_threshold})"
+        
+        return is_relevant, reason, similarity
+        
+    except Exception as e:
+        logger.error(f"임베딩 기반 관련성 확인 실패: {e}")
+        return False, f"오류: {str(e)}", 0.0
+
+def check_company_relevance(title: str, content: str, original_company: str, normalized_company: str) -> str:
+    """회사명 관련성 체크 (기존 로직 + 임베딩 기반)"""
+    if not original_company:
+        return "회사명 없음"
+    
+    # 1. 원본 회사명으로 정확 매칭
+    if original_company in title or original_company in content:
+        return f"원본 매칭: {original_company}"
+    
+    # 2. 정규화된 회사명으로 매칭
+    if normalized_company and (normalized_company in title or normalized_company in content):
+        return f"정규화 매칭: {normalized_company}"
+    
+    # 3. 부분 매칭 (회사명의 일부가 포함된 경우)
+    company_words = original_company.split()
+    for word in company_words:
+        if len(word) >= 2 and (word in title or word in content):  # 2글자 이상 단어만
+            return f"부분 매칭: {word}"
+    
+    # 4. 정규화된 회사명의 부분 매칭
+    if normalized_company:
+        norm_words = normalized_company.split()
+        for word in norm_words:
+            if len(word) >= 2 and (word in title or word in content):
+                return f"정규화 부분 매칭: {word}"
+    
+    return "매칭 실패"
+
+async def remove_duplicate_news(articles: list, company_name: str, similarity_threshold: float = 0.7) -> list:
+    """뉴스 중복 제거 및 필터링 (임베딩 기반 관련성 확인 추가)"""
+    unique_articles = []
+    seen_titles = set()
+    seen_urls = set()
+    seen_content_hashes = set()
+    
+    # 회사명 정규화 (법인 형태 표기 제거)
+    normalized_company = normalize_company_name_for_matching(company_name)
+    logger.info(f"[remove_duplicate_news] 회사명 매칭: 원본='{company_name}', 정규화='{normalized_company}'")
+    
+    for i, article in enumerate(articles):
+        # 기본 정보 추출
+        title = article.get('title', '').strip()
+        url = article.get('url', article.get('link', '')).strip()
+        content_text = (article.get('summary') or article.get('description') or '').strip()
+        
+        logger.info(f"[remove_duplicate_news] 기사 {i+1} 검사: 제목='{title[:50]}...', URL={url[:50]}...")
+        
+        # 제목 길이 체크 (너무 짧은 제목은 제외)
+        if len(title) < 5:
+            logger.info(f"  ❌ 제목이 너무 짧음: {len(title)}자")
+            continue
+        
+        # 1단계: 기존 회사명 매칭 로직 시도
+        company_match = check_company_relevance(title, content_text, company_name, normalized_company)
+        if company_match != "매칭 실패":
+            logger.info(f"  ✅ 기존 로직으로 회사명 매칭 성공: {company_match}")
+        else:
+            # 2단계: 임베딩 기반 코사인 유사도로 관련성 확인
+            logger.info(f"  🔍 기존 로직 매칭 실패, 임베딩 기반 확인 시도...")
+            is_relevant, reason, similarity = await check_company_relevance_with_embedding(
+                title, content_text, company_name, similarity_threshold=0.3
+            )
+            
+            if is_relevant:
+                company_match = f"임베딩 매칭: {reason}"
+                logger.info(f"  ✅ 임베딩 기반 매칭 성공: {company_match}")
+            else:
+                logger.info(f"  ❌ 임베딩 기반 매칭도 실패: {reason}")
+                continue
+        
+        # 회사명 매칭이 성공한 경우에만 계속 진행
+        if not company_match or company_match == "매칭 실패":
+            logger.info(f"  ❌ 회사명 매칭 실패")
+            continue
+        
+        # 1. URL 기반 중복 제거 (가장 정확)
+        if url in seen_urls:
+            logger.info(f"  ❌ URL 중복: 이미 존재")
+            continue
+        
+        # 2. 제목 기반 중복 제거 (정규화된 제목)
+        normalized_title = normalize_title(title)
+        if normalized_title in seen_titles:
+            logger.info(f"  ❌ 제목 중복: 이미 존재")
+            continue
+        
+        # 3. 내용 기반 중복 제거 (내용 해시)
+        content = article.get('summary', article.get('description', ''))
+        if content:
+            content_hash = hash_content(content)
+            if content_hash in seen_content_hashes:
+                logger.info(f"  ❌ 내용 중복: 이미 존재")
+                continue
+        
+        # 4. 유사도 기반 중복 제거 (제목 유사도)
+        if is_similar_to_existing(title, [a.get('title', '') for a in unique_articles], similarity_threshold):
+            logger.info(f"  ❌ 유사도 중복: 기존 기사와 유사")
+            continue
+        
+        # 유효한 기사인지 확인
+        if title and url and len(title) > 10:
+            unique_articles.append(article)
+            seen_titles.add(normalized_title)
+            seen_urls.add(url)
+            if content:
+                seen_content_hashes.add(content_hash)
+            logger.info(f"  ✅ 기사 추가됨: {len(unique_articles)}번째")
+        else:
+            logger.info(f"  ❌ 기본 검증 실패: title={bool(title)}, url={bool(url)}, len={len(title)}")
+    
+    logger.info(f"중복 제거 후 {len(unique_articles)}개 고유 기사 남음 (원본: {len(articles)}개)")
+    return unique_articles

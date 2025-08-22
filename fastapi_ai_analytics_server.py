@@ -12,15 +12,19 @@ def install_requirements():
     
     print(f"[INFO] {requirements_file} 파일을 찾았습니다. 의존성을 확인합니다...")
     
-    # 필수 패키지들 체크
-    required_packages = ['fastapi', 'uvicorn', 'python-dotenv']
+    # 필수 패키지들 체크 (패키지명 -> 실제 모듈명 매핑)
+    required_packages = {
+        'fastapi': 'fastapi',
+        'uvicorn': 'uvicorn', 
+        'python-dotenv': 'dotenv'
+    }
     missing_packages = []
     
-    for package in required_packages:
+    for package_name, module_name in required_packages.items():
         try:
-            __import__(package.replace('-', '_'))
+            __import__(module_name)
         except ImportError:
-            missing_packages.append(package)
+            missing_packages.append(package_name)
     
     if missing_packages:
         print(f"[INFO] 누락된 패키지 발견: {', '.join(missing_packages)}")
@@ -39,11 +43,20 @@ def install_requirements():
 # 의존성 자동 설치 실행
 install_requirements()
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Depends, HTTPException, status
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.openapi.utils import get_openapi
 from dotenv import load_dotenv
+import secrets
+import logging
+
+# --- 로깅 설정 ---
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 # --- env 로드 (최대한 이른 시점) ---
 load_dotenv(override=True)
@@ -57,10 +70,34 @@ from router.ai_analytics.ai_analytics import router as business_strategy_router
 APP_TITLE = "AI Analytics API"
 APP_VERSION = "0.1.0"
 
-# --- 앱 생성 ---
-app = FastAPI(title=APP_TITLE, version=APP_VERSION)
+# --- 보안 설정 ---
+security = HTTPBasic()
+SWAGGER_USERNAME = os.getenv("SWAGGER_ID", "admin")
+SWAGGER_PASSWORD = os.getenv("SWAGGER_PWD", "admin123")
 
-# (이미 상단에서 로드됨)
+def verify_swagger_credentials(credentials: HTTPBasicCredentials = Depends(security)):
+    """스웨거 UI 접근을 위한 Basic Auth 검증"""
+    is_username_correct = secrets.compare_digest(credentials.username, SWAGGER_USERNAME)
+    is_password_correct = secrets.compare_digest(credentials.password, SWAGGER_PASSWORD)
+    
+    if not (is_username_correct and is_password_correct):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Basic"},
+        )
+    
+    logger.info(f"스웨거 인증 성공: {credentials.username}")
+    return credentials.username
+
+# --- 앱 생성 ---
+app = FastAPI(
+    title=APP_TITLE, 
+    version=APP_VERSION,
+    # 스웨거 UI 비활성화 (커스텀 인증 적용)
+    docs_url=None,
+    redoc_url=None
+)
 
 # --- CORS (프론트에서 호출한다면 필요) ---
 app.add_middleware(
@@ -78,6 +115,37 @@ templates = Jinja2Templates(directory="templates")
 # --- 라우터 등록 ---
 app.include_router(business_strategy_router)   # /ai-analytics/*
 
+# --- 커스텀 스웨거 UI (인증 필요) ---
+@app.get("/docs", include_in_schema=False)
+async def custom_swagger_ui_html(username: str = Depends(verify_swagger_credentials)):
+    """인증이 필요한 커스텀 스웨거 UI"""
+    return get_swagger_ui_html(
+        openapi_url=app.openapi_url,
+        title=f"{app.title} - Swagger UI",
+        oauth2_redirect_url=app.swagger_ui_oauth2_redirect_url,
+        swagger_js_url="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js",
+        swagger_css_url="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css",
+        swagger_ui_parameters={
+            "defaultModelsExpandDepth": -1,
+            "defaultModelExpandDepth": 3,
+            "displayRequestDuration": True,
+            "docExpansion": "list",
+            "showExtensions": True,
+            "showCommonExtensions": True
+        }
+    )
+
+@app.get("/openapi.json", include_in_schema=False)
+async def get_openapi_endpoint(username: str = Depends(verify_swagger_credentials)):
+    """인증이 필요한 OpenAPI 스키마"""
+    return get_openapi(
+        title=app.title,
+        version=app.version,
+        openapi_version=app.openapi_version,
+        description="AI Analytics API with JWT Authentication",
+        routes=app.routes,
+    )
+
 # --- HTML 뷰 라우트 ---
 @app.get("/ai-analytics-view")
 def ai_analytics_view(request: Request):
@@ -92,6 +160,17 @@ def root():
 def health():
     return {"status": "ok"}
 
+# --- 스웨거 인증 상태 확인 ---
+@app.get("/swagger-auth-status")
+def swagger_auth_status():
+    """스웨거 인증 설정 상태 확인"""
+    return {
+        "swagger_username": SWAGGER_USERNAME,
+        "swagger_password_set": bool(SWAGGER_PASSWORD),
+        "docs_url": "/docs",
+        "openapi_url": "/openapi.json"
+    }
+
 # --- 개발용 실행 ---
 if __name__ == "__main__":
     import uvicorn
@@ -99,6 +178,19 @@ if __name__ == "__main__":
     
     # 환경변수에서 포트 가져오기 (기본값: 8002)
     dev_port = int(os.getenv("DEV_PORT", "8002"))
+    
+    print("=" * 60)
+    print("🚀 FastAPI AI Analytics Server 시작")
+    print("=" * 60)
+    print(f"📖 스웨거 UI: http://127.0.0.1:{dev_port}/docs")
+    print(f"📋 OpenAPI 스키마: http://127.0.0.1:{dev_port}/openapi.json")
+    print(f"🔐 인증 상태 확인: http://127.0.0.1:{dev_port}/swagger-auth-status")
+    print("=" * 60)
+    print(f"👤 스웨거 사용자명: {SWAGGER_USERNAME}")
+    print(f"🔑 스웨거 비밀번호: {'설정됨' if SWAGGER_PASSWORD else '설정되지 않음'}")
+    print("=" * 60)
+    print("💡 .env 파일에서 SWAGGER_ID와 SWAGGER_PWD를 설정하세요")
+    print("=" * 60)
     
     uvicorn.run(
         "fastapi_ai_analytics_server:app",

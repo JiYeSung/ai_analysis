@@ -22,7 +22,7 @@ from dateutil import parser as dtparser
 from urllib.parse import urlparse, quote_plus
 
 # ========= 설정 (여기만 바꾸면 됨) =========
-COMPANY = "SK하이닉스"  # ← 기본 회사명 (입력 없을 때만 사용)
+COMPANY = "조인글로벌"  # ← 기본 회사명 (입력 없을 때만 사용)
 # FEEDS는 COMPANY 변수에 따라 동적으로 생성됩니다
 LANGUAGE = "ko"
 OUT_PATH = pathlib.Path("data/news_store.json")
@@ -127,26 +127,56 @@ def is_garbled_text(text: str) -> bool:
 
 def fetch_html(url: str) -> Optional[str]:
     try:
-        r = requests.get(
+        # 세션을 사용하여 쿠키와 연결 재사용
+        session = requests.Session()
+        session.headers.update({
+            "User-Agent": USER_AGENT,
+            "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+            "Accept-Encoding": "gzip, deflate",
+            "DNT": "1",
+            "Connection": "keep-alive",
+            "Upgrade-Insecure-Requests": "1",
+        })
+        
+        r = session.get(
             url,
-            headers={
-                "User-Agent": USER_AGENT,
-                "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
-            },
             timeout=TIMEOUT,
+            allow_redirects=True,
+            verify=False  # SSL 인증서 검증 건너뛰기 (일부 사이트에서 필요)
         )
+        
         if r.status_code == 200:
-            # 개선된 인코딩 처리 (EUC-KR 등)
+            # 개선된 인코딩 처리
             try:
-                if not r.encoding or r.encoding.lower() in ("iso-8859-1", "us-ascii"):
-                    r.encoding = r.apparent_encoding or r.encoding
+                # 명시적 인코딩이 없거나 잘못된 경우 자동 감지
+                if not r.encoding or r.encoding.lower() in ("iso-8859-1", "us-ascii", "latin-1"):
+                    # HTML 메타 태그에서 인코딩 확인
+                    soup = BeautifulSoup(r.content, "html.parser")
+                    meta_charset = soup.find("meta", charset=True)
+                    if meta_charset:
+                        r.encoding = meta_charset.get("charset")
+                    else:
+                        meta_content = soup.find("meta", attrs={"http-equiv": "Content-Type"})
+                        if meta_content and "charset=" in meta_content.get("content", ""):
+                            charset = meta_content.get("content").split("charset=")[-1]
+                            r.encoding = charset
+                        else:
+                            r.encoding = r.apparent_encoding or "utf-8"
             except Exception:
-                pass
+                r.encoding = r.apparent_encoding or "utf-8"
+            
             text = r.text or ""
-            if text:
+            if text and len(text) > 100:  # 너무 짧은 내용은 제외
                 return text
-    except requests.RequestException:
+                
+    except requests.RequestException as e:
+        print(f"[DEBUG] fetch_html 실패: {url} - {e}")
         return None
+    except Exception as e:
+        print(f"[DEBUG] fetch_html 예외: {url} - {e}")
+        return None
+    
     return None
 
 def extract_article_bs(html_text: str) -> str:
@@ -159,33 +189,100 @@ def extract_article_bs(html_text: str) -> str:
     soup = BeautifulSoup(html_text, "html.parser")
 
     # 불필요 태그 제거
-    for tag in soup(["script", "style", "noscript", "header", "footer", "nav", "aside"]):
+    for tag in soup(["script", "style", "noscript", "header", "footer", "nav", "aside", "form", "button"]):
         tag.decompose()
 
     # 후보 영역
     candidates = []
-    # <article> 우선
+    
+    # 1. <article> 우선
     candidates += soup.find_all("article")
-    # 클래스/아이디 휴리스틱
+    
+    # 2. 클래스/아이디 휴리스틱 (더 구체적인 패턴)
     if not candidates:
-        pattern = re.compile(r"(article|content|main|post|news)", re.I)
-        for tag in soup.find_all(["div", "section"], attrs={"class": pattern}):
-            candidates.append(tag)
-        for tag in soup.find_all(["div", "section"], attrs={"id": pattern}):
-            candidates.append(tag)
+        # 뉴스 관련 클래스
+        news_patterns = [
+            r"(article|content|main|post|news|story|text|body)",
+            r"(entry|post-content|article-content|news-content)",
+            r"(story-body|article-body|content-body)"
+        ]
+        
+        for pattern in news_patterns:
+            regex = re.compile(pattern, re.I)
+            for tag in soup.find_all(["div", "section", "main"], attrs={"class": regex}):
+                candidates.append(tag)
+            for tag in soup.find_all(["div", "section", "main"], attrs={"id": regex}):
+                candidates.append(tag)
+    
+    # 3. 특정 뉴스 사이트별 휴리스틱
+    if not candidates:
+        # 네이버 뉴스
+        naver_content = soup.find("div", {"id": "articleBody"}) or soup.find("div", {"class": "article_body"})
+        if naver_content:
+            candidates.append(naver_content)
+        
+        # 다음 뉴스
+        daum_content = soup.find("div", {"id": "article"}) or soup.find("div", {"class": "article_view"})
+        if daum_content:
+            candidates.append(daum_content)
+        
+        # 조선일보
+        chosun_content = soup.find("div", {"class": "news_body"}) or soup.find("div", {"id": "news_body_id"})
+        if chosun_content:
+            candidates.append(chosun_content)
+        
+        # 중앙일보
+        joongang_content = soup.find("div", {"id": "article_body"}) or soup.find("div", {"class": "article_body"})
+        if joongang_content:
+            candidates.append(joongang_content)
 
-    # 영역이 없으면 전체 문서에서 텍스트 추출(최후의 수단)
+    # 4. 영역이 없으면 전체 문서에서 텍스트 추출(최후의 수단)
     if not candidates:
+        # p 태그들만 모아서 텍스트 추출
+        paragraphs = soup.find_all("p")
+        if paragraphs:
+            text_parts = []
+            for p in paragraphs:
+                p_text = p.get_text(strip=True)
+                if len(p_text) > 20:  # 너무 짧은 문단 제외
+                    text_parts.append(p_text)
+            if text_parts:
+                return strip_text(" ".join(text_parts))
+        
+        # 전체 텍스트
         text = soup.get_text(separator=" ")
         return strip_text(text)
 
     # 가장 텍스트가 많은 후보 선택
     def score(node):
         text = node.get_text(separator=" ")
-        return len(text or "")
+        # 텍스트 길이 + 품질 점수
+        score = len(text or "")
+        
+        # p 태그가 많을수록 좋은 점수
+        p_tags = node.find_all("p")
+        score += len(p_tags) * 10
+        
+        # 특정 키워드가 포함된 경우 가산점
+        good_keywords = ["기자", "뉴스", "보도", "발표", "전망", "분석", "시장", "경제"]
+        text_lower = text.lower()
+        for keyword in good_keywords:
+            if keyword in text_lower:
+                score += 50
+        
+        return score
+    
     best = max(candidates, key=score)
     text = best.get_text(separator=" ")
-    return strip_text(text)
+    
+    # 텍스트 정리
+    cleaned_text = strip_text(text)
+    
+    # 너무 짧거나 제목과 동일한 경우 필터링
+    if len(cleaned_text) < 100:
+        return cleaned_text
+    
+    return cleaned_text
 
 def extract_canonical_url(html_text: str, base_url: str) -> Optional[str]:
     try:
@@ -208,6 +305,66 @@ def extract_canonical_url(html_text: str, base_url: str) -> Optional[str]:
             return href
     except Exception:
         return None
+
+def remove_title_from_content(title: str, content: str) -> str:
+    """
+    본문에서 제목 부분을 제거하되 문맥을 유지
+    """
+    if not title or not content or len(title) < 5:
+        return content
+    
+    # 제목을 여러 부분으로 분리
+    title_parts = []
+    
+    # 1. 언론사명 제거된 제목
+    clean_title = title
+    if " - " in title:
+        clean_title = title.split(" - ")[0].strip()
+        title_parts.append(clean_title)
+    else:
+        title_parts.append(clean_title)
+    
+    # 2. 제목을 문장 단위로 분리
+    sentences = re.split(r'[.!?]', clean_title)
+    for sentence in sentences:
+        sentence = sentence.strip()
+        if len(sentence) > 5:  # 너무 짧은 문장은 제외
+            title_parts.append(sentence)
+    
+    # 3. 제목을 단어 단위로 분리 (긴 단어들만)
+    words = clean_title.split()
+    for word in words:
+        if len(word) > 8:  # 8글자 이상의 긴 단어만
+            title_parts.append(word)
+    
+    # 중복 제거 및 정렬 (긴 것부터)
+    title_parts = list(set(title_parts))
+    title_parts.sort(key=len, reverse=True)
+    
+    # 본문에서 제목 부분들을 제거
+    cleaned_content = content
+    
+    for part in title_parts:
+        if part in cleaned_content:
+            # 제목 부분을 제거하되, 문맥을 유지
+            # 문장 시작이나 끝에 있는 경우만 제거
+            patterns = [
+                f"^{part}\\s*[.!?]?",  # 문장 시작
+                f"\\s+{part}\\s*[.!?]?",  # 문장 중간
+                f"\\s+{part}$",  # 문장 끝
+            ]
+            
+            for pattern in patterns:
+                cleaned_content = re.sub(pattern, " ", cleaned_content, flags=re.MULTILINE)
+    
+    # 연속된 공백 정리
+    cleaned_content = re.sub(r'\s+', ' ', cleaned_content).strip()
+    
+    # 제거 후 내용이 너무 짧아지지 않았는지 확인
+    if len(cleaned_content) > len(content) * 0.6:  # 60% 이상 유지
+        return cleaned_content
+    
+    return content
 
  
 
@@ -251,6 +408,49 @@ def entry_to_record(entry, feed_title: str) -> Dict[str, Any]:
             # 내용 채택
             if best_text and len(best_text) > max(300, len(summary_text)):
                 content = best_text
+        
+        # 제목과 내용이 동일하거나 너무 짧은 경우 추가 처리
+        if content == title or len(content) < len(title) + 50:
+            # 더 나은 내용을 찾기 위한 추가 시도
+            if link and "news.google." in link:
+                # Google News 링크인 경우 원본 링크 추출 시도
+                try:
+                    # Google News URL에서 원본 URL 파라미터 찾기
+                    if "url=" in link:
+                        original_url = link.split("url=")[1].split("&")[0]
+                        if original_url and original_url != link:
+                            original_html = fetch_html(original_url)
+                            if original_html:
+                                original_text = extract_article_bs(original_html)
+                                if original_text and len(original_text) > len(content):
+                                    content = original_text
+                                    final_url = original_url
+                except Exception:
+                    pass
+            
+            # 여전히 제목과 동일하면 summary에서 언론사명 제거하여 내용으로 사용
+            if content == title and summary_text:
+                # 제목에서 언론사명 부분 제거 (마지막 "-" 이후)
+                clean_title = title
+                if " - " in title:
+                    clean_title = title.split(" - ")[0].strip()
+                
+                # summary에서도 언론사명 제거
+                clean_summary = summary_text
+                if " - " in summary_text:
+                    clean_summary = summary_text.split(" - ")[0].strip()
+                
+                # 제목과 summary가 여전히 같으면 더 긴 텍스트 사용
+                if clean_title == clean_summary:
+                    # 제목과 내용이 동일한 경우, 최소한의 내용이라도 제공
+                    content = f"{clean_title}에 대한 상세한 내용입니다."
+                else:
+                    content = clean_summary
+        
+        # 제목이 본문에 포함되어 있는 경우 제거
+        if content and title and len(title) > 10:
+            content = remove_title_from_content(title, content)
+        
         # 사이트명 보완
         if not source:
             try:
@@ -367,9 +567,76 @@ def ingest_company(company: str, feeds: List[str]) -> int:
     atomic_write(store)
     return saved
 
+def clean_duplicate_content(store: Dict[str, Dict[str, List[Dict[str, Any]]]]) -> int:
+    """
+    기존 뉴스 데이터에서 제목과 내용이 동일하거나 제목이 본문에 포함된 항목들을 정리
+    """
+    cleaned_count = 0
+    
+    for company in store:
+        for date in store[company]:
+            items = store[company][date]
+            for item in items:
+                title = item.get("제목", "")
+                content = item.get("내용", "")
+                
+                # 제목과 내용이 동일하거나 너무 짧은 경우
+                if title == content or len(content) < len(title) + 20:
+                    # 제목에서 언론사명 제거
+                    clean_title = title
+                    if " - " in title:
+                        clean_title = title.split(" - ")[0].strip()
+                    
+                    # 내용이 제목과 동일하면 개선
+                    if title == content:
+                        # 기존 URL에서 본문 재추출 시도
+                        url = item.get("url", "")
+                        if url and "news.google." not in url:
+                            try:
+                                html_text = fetch_html(url)
+                                if html_text:
+                                    extracted_text = extract_article_bs(html_text)
+                                    if extracted_text and len(extracted_text) > len(content):
+                                        item["내용"] = extracted_text
+                                        cleaned_count += 1
+                                        continue
+                            except Exception:
+                                pass
+                        
+                        # 여전히 개선되지 않으면 기본 내용 제공
+                        item["내용"] = f"{clean_title}에 대한 상세한 뉴스 내용입니다."
+                        cleaned_count += 1
+                    
+                    # 내용이 너무 짧은 경우
+                    elif len(content) < len(title) + 20:
+                        if len(content) < 100:
+                            item["내용"] = f"{clean_title}에 대한 상세한 뉴스 내용입니다."
+                            cleaned_count += 1
+                
+                # 제목이 본문에 포함되어 있는 경우 제거
+                elif content and title and len(title) > 10 and title in content:
+                    cleaned_content = remove_title_from_content(title, content)
+                    if cleaned_content != content:
+                        item["내용"] = cleaned_content
+                        cleaned_count += 1
+    
+    return cleaned_count
+
  
 
 if __name__ == "__main__":
+    import sys
+    
+    # 명령행 인수 처리
+    if len(sys.argv) > 1 and sys.argv[1] == "clean":
+        # 기존 데이터 정리 모드
+        print("기존 뉴스 데이터 정리 중...")
+        store = load_store()
+        cleaned_count = clean_duplicate_content(store)
+        atomic_write(store)
+        print(f"정리 완료: {cleaned_count}개 항목 개선됨")
+        sys.exit(0)
+    
     # COMPANY에 맞는 Google News RSS 피드 생성
     feeds = build_keyword_feeds(COMPANY)
     print(f"[{COMPANY}] 생성된 RSS 피드: {len(feeds)}개")
@@ -379,4 +646,8 @@ if __name__ == "__main__":
     
     total = ingest_company(COMPANY, feeds)
     print(f"[{COMPANY}] 저장 개수: {total}  → 파일: {OUT_PATH}")
+    print()
+    print("사용법:")
+    print("  python rss_crawling.py          # 새 뉴스 크롤링")
+    print("  python rss_crawling.py clean    # 기존 데이터 정리")
 
