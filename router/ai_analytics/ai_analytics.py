@@ -3063,6 +3063,9 @@ async def api_get_company_issues(
 ) -> CompanyIssuesResponse:
     """명함 기반 기업 이슈 요약 API"""
     try:
+        # 프로덕션 환경에서만 API 호출 허용
+        check_production_environment()
+        
         # 명함 인덱스 필수값 검증
         if not request.my_biz_card_idx or not request.target_biz_card_idx:
             raise HTTPException(status_code=400, detail="명함 인덱스는 필수값입니다.")
