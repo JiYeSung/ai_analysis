@@ -373,6 +373,144 @@
         .toggle-input:checked ~ .toggle-text-off { 
             display: none; 
         }
+
+        .response-section {
+            margin-bottom: 20px;
+        }
+        
+        .financial-report {
+            background: #ffffff !important;
+            border: 1px solid #e1e5e9 !important;
+            border-radius: 12px !important;
+            padding: 25px !important;
+            margin-top: 15px !important;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.08) !important;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+            line-height: 1.7 !important;
+            color: #2c3e50 !important;
+            max-width: 100% !important;
+            overflow-wrap: break-word !important;
+        }
+        
+        .financial-report h1 {
+            color: #1a73e8;
+            font-size: 26px;
+            font-weight: 700;
+            margin: 0 0 25px 0;
+            padding-bottom: 15px;
+            border-bottom: 3px solid #e8f0fe;
+            text-align: center;
+        }
+        
+        .financial-report h2 {
+            color: #34a853;
+            font-size: 22px;
+            font-weight: 600;
+            margin: 30px 0 18px 0;
+            padding: 12px 0 8px 15px;
+            border-left: 5px solid #34a853;
+            background: linear-gradient(90deg, #f8fff9 0%, transparent 100%);
+        }
+        
+        .financial-report h3 {
+            color: #ea4335;
+            font-size: 20px;
+            font-weight: 600;
+            margin: 25px 0 15px 0;
+            padding-bottom: 8px;
+            border-bottom: 2px solid #ffebee;
+        }
+        
+        .financial-report p {
+            margin: 16px 0;
+            text-align: justify;
+            line-height: 1.8;
+            color: #34495e;
+        }
+        
+        .financial-report strong {
+            color: #1a73e8;
+            font-weight: 700;
+            background: linear-gradient(120deg, #e8f0fe 0%, transparent 100%);
+            padding: 2px 6px;
+            border-radius: 4px;
+        }
+        
+        .financial-report em {
+            color: #7f8c8d;
+            font-style: italic;
+            font-weight: 500;
+        }
+        
+        .financial-report ul {
+            margin: 20px 0;
+            padding-left: 25px;
+        }
+        
+        .financial-report li {
+            margin: 12px 0;
+            padding: 8px 0;
+            line-height: 1.6;
+            color: #2c3e50;
+        }
+        
+        .financial-report .company-overview {
+            background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
+            padding: 20px;
+            border-radius: 10px;
+            margin: 20px 0;
+            border-left: 5px solid #1a73e8;
+            box-shadow: 0 2px 8px rgba(26, 115, 232, 0.1);
+        }
+        
+        .financial-report .financial-data {
+            background: linear-gradient(135deg, #e8f5e8 0%, #d4edda 100%);
+            padding: 20px;
+            border-radius: 10px;
+            margin: 20px 0;
+            border-left: 5px solid #34a853;
+            box-shadow: 0 2px 8px rgba(52, 168, 83, 0.1);
+        }
+        
+        .financial-report .outlook-section {
+            background: linear-gradient(135deg, #fff3e0 0%, #ffe0b2 100%);
+            padding: 20px;
+            border-radius: 10px;
+            margin: 20px 0;
+            border-left: 5px solid #f57c00;
+            box-shadow: 0 2px 8px rgba(245, 124, 0, 0.1);
+        }
+        
+        /* 테이블 스타일 개선 */
+        .financial-report table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+            background: white;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        
+        .financial-report th {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 15px 12px;
+            text-align: center;
+            font-weight: 600;
+            font-size: 14px;
+        }
+        
+        .financial-report td {
+            padding: 12px;
+            text-align: center;
+            border-bottom: 1px solid #e9ecef;
+            color: #2c3e50;
+        }
+        
+        .financial-report tr:hover {
+            background-color: #f8f9fa;
+        }
     </style>
 </head>
 <body>
@@ -409,6 +547,7 @@
                     <button class="btn btn-secondary" onclick="getChatbotResponse(1)">🤝 관계 구축</button>
                     <button class="btn btn-secondary" onclick="getChatbotResponse(2)">💼 거래 전략</button>
                     <button class="btn btn-secondary" onclick="getChatbotResponse(3)">🎯 전략 분석</button>
+                    <button class="btn btn-secondary" onclick="getChatbotResponse(4)">📊 재무 분석</button>
                 </div>
                 <div class="chat-textbox">
                     <input id="user_message" type="text" placeholder="메시지를 입력하세요... (관련 주제일 때만 응답)" />
@@ -452,13 +591,14 @@
         const PROMPT_HINTS = {
             1: ['관계','협력','커뮤니케이션','파트너십','신뢰','고객','소통'],
             2: ['거래','계약','시장','가격','경쟁','협상','수익','비용','시장규모','경쟁수준','진입장벽','전략'],
-            3: ['전략','투자','성장','신사업','포지셔닝','시장','파트너십','ai','기술','확장']
+            3: ['전략','투자','성장','신사업','포지셔닝','시장','파트너십','ai','기술','확장'],
+            4: ['재무','매출','손익','이익','수익성','성장률','전망','분석','재무제표','손익계산서']
         };
         function normalize(s){ return (s||'').toLowerCase().trim(); }
         function detectPromptTypeFromText(text){
             const t=normalize(text);
             let best=3, bestScore=0;
-            [1,2,3].forEach(pt=>{
+            [1,2,3,4].forEach(pt=>{
                 const hints=PROMPT_HINTS[pt]||[];
                 let score=0; hints.forEach(h=>{ if(t.includes(normalize(h))) score++; });
                 if(score>bestScore){ bestScore=score; best=pt; }
@@ -539,7 +679,8 @@
             const promptNames = {
                 1: '인간관계 구축 전략',
                 2: '비즈니스 거래 전략',
-                3: '전략적 사업 분석'
+                3: '전략적 사업 분석',
+                4: '재무 분석 및 전망'
             };
             
             showLoading(`${promptNames[promptType]}을 생성하고 있습니다...`);
@@ -639,7 +780,8 @@
             const promptNames = {
                 1: '인간관계 구축 전략',
                 2: '비즈니스 거래 전략',
-                3: '전략적 사업 분석'
+                3: '전략적 사업 분석',
+                4: '재무 분석 및 전망'
             };
             
             // 서버 측 관련성 필터링 결과일 때: 간단 메시지만 표시
@@ -650,70 +792,184 @@
 
             const headerTitle = promptNames[promptType] || '자유 채팅';
             let html = ``;
-            if (!promptType) {
-                // 자유채팅: 자유형 답변만 표시 (헤더 없음)
-                html = `
-                    <div class="response-section">
-                        <p>${escapeHTML(data.answer || '응답이 없습니다.')}</p>
-                    </div>
-                `;
-            } else {
-                // 템플릿 프롬프트: 기존 섹션 유지
+            
+            // prompt_type: 4 (재무 분석)의 경우 raw GPT 응답만 표시
+            if (promptType === 4 && data.raw_gpt_response) {
+                // 마크다운을 HTML로 변환하는 개선된 함수
+                const markdownToHtml = (markdown) => {
+                    return markdown
+                        // 제목 처리
+                        .replace(/^### (.*$)/gim, '<h3>$1</h3>')
+                        .replace(/^## (.*$)/gim, '<h2>$1</h2>')
+                        .replace(/^# (.*$)/gim, '<h1>$1</h1>')
+                        // 굵은 텍스트와 기울임꼴
+                        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                        .replace(/\*(.*?)\*/g, '<em>$1</em>')
+                        // 목록 처리
+                        .replace(/^- (.*$)/gim, '<li>$1</li>')
+                        // 줄바꿈 처리
+                        .replace(/\n\n/g, '</p><p>')
+                        .replace(/^/g, '<p>')
+                        .replace(/$/g, '</p>')
+                        // 빈 p 태그 제거
+                        .replace(/<p><\/p>/g, '')
+                        // 제목과 목록을 p 태그로 감싸지 않도록 수정
+                        .replace(/<p>(<h[1-3]>.*?<\/h[1-3]>)<\/p>/g, '$1')
+                        .replace(/<p>(<li>.*?<\/li>)<\/p>/g, '<ul>$1</ul>')
+                        // 연속된 ul 태그 병합
+                        .replace(/<\/ul>\n<ul>/g, '')
+                        // 단일 li 태그를 ul로 감싸기
+                        .replace(/<li>(.*?)<\/li>/g, '<ul><li>$1</li></ul>')
+                        // 연속된 ul 태그 병합 (다시)
+                        .replace(/<\/ul>\n<ul>/g, '');
+                };
+
+                const formattedHtml = markdownToHtml(data.raw_gpt_response);
+                
                 html = `
                     <h4>🤖 ${headerTitle}</h4>
                     <div class="response-section">
-                        <div><strong>💡 핵심 요약</strong></div>
-                        <p>${escapeHTML(data.answer || '응답이 없습니다.')}</p>
-                    </div>
-                    <div class="response-section">
-                        <div><strong>🔑 핵심 포인트</strong></div>
-                        <ul class="response-list">
-                            ${(data.key_points || []).map(point => `<li>${escapeHTML(point)}</li>`).join('')}
-                        </ul>
-                    </div>
-                    <div class="response-section">
-                        <div><strong>📋 구체적 제안사항</strong></div>
-                        <ul class="response-list">
-                            ${(data.recommendations || []).map(rec => `<li>${escapeHTML(rec)}</li>`).join('')}
-                        </ul>
-                    </div>
-                `;
-            }
-            
-            // 프롬프트 타입별 추가 정보 표시
-            if (promptType === 1 && data.communication_tips) {
-                html += `
-                    <div class="response-section">
-                        <h4>💬 커뮤니케이션 팁</h4>
-                        <ul class="response-list">
-                            ${data.communication_tips.map(tip => `<li>${escapeHTML(tip)}</li>`).join('')}
-                        </ul>
-                    </div>
-                `;
-            }
-            
-            if (promptType === 2 && data.market_analysis) {
-                html += `
-                    <div class="response-section">
-                        <h4>📊 시장 분석</h4>
-                        <div class="issue-meta">
-                            <span>시장 규모: ${escapeHTML(data.market_analysis.시장규모 || data.market_analysis.target_market_size || 'N/A')}</span>
-                            <span>경쟁 수준: ${escapeHTML(data.market_analysis.경쟁수준 || data.market_analysis.competition_level || 'N/A')}</span>
-                            <span>진입 장벽: ${escapeHTML(data.market_analysis.진입장벽 || data.market_analysis.entry_barriers || 'N/A')}</span>
+                        <h4>📊 재무 분석 보고서</h4>
+                        <div class="financial-report">
+                            ${formattedHtml}
                         </div>
                     </div>
                 `;
-            }
-            
-            if (promptType === 3 && data.strategic_initiatives) {
-                html += `
+            } else if (promptType === 4 && data.financial_summary) {
+                // 기존 구조화된 데이터가 있는 경우에만 표시
+                html = `
+                    <h4>🤖 ${headerTitle}</h4>
                     <div class="response-section">
-                        <h4>🚀 전략적 사업</h4>
-                        <ul class="response-list">
-                            ${data.strategic_initiatives.map(initiative => `<li>${escapeHTML(initiative)}</li>`).join('')}
-                        </ul>
+                        <h4>📊 재무 요약</h4>
+                        <div class="issue-meta">
+                            <span>매출 동향: ${escapeHTML(data.financial_summary.revenue_trend || 'N/A')}</span>
+                            <span>수익성 분석: ${escapeHTML(data.financial_summary.profit_analysis || 'N/A')}</span>
+                            <span>향후 전망: ${escapeHTML(data.financial_summary.future_outlook || 'N/A')}</span>
+                        </div>
                     </div>
                 `;
+                
+                if (data.financials && data.financials.length > 0) {
+                    html += `
+                        <div class="response-section">
+                            <h4>💰 재무 데이터</h4>
+                            <div style="overflow-x: auto;">
+                                <table style="width: 100%; border-collapse: collapse; margin-top: 10px;">
+                                    <thead>
+                                        <tr style="background: #f8f9fa;">
+                                            <th style="border: 1px solid #dee2e6; padding: 8px; text-align: center;">연도</th>
+                                            <th style="border: 1px solid #dee2e6; padding: 8px; text-align: center;">매출액 (KRW)</th>
+                                            <th style="border: 1px solid #dee2e6; padding: 8px; text-align: center;">영업이익 (KRW)</th>
+                                            <th style="border: 1px solid #dee2e6; padding: 8px; text-align: center;">당기순이익 (KRW)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>`;
+                    data.financials.forEach(financial => {
+                        html += `
+                            <tr>
+                                <td style="border: 1px solid #dee2e6; padding: 8px; text-align: center;">${escapeHTML(financial.year || 'N/A')}</td>
+                                <td style="border: 1px solid #dee2e6; padding: 8px; text-align: right;">${financial.revenue ? escapeHTML(financial.revenue.toLocaleString()) : 'N/A'}</td>
+                                <td style="border: 1px solid #dee2e6; padding: 8px; text-align: right;">${financial.operating_income ? escapeHTML(financial.operating_income.toLocaleString()) : 'N/A'}</td>
+                                <td style="border: 1px solid #dee2e6; padding: 8px; text-align: right;">${financial.net_income ? escapeHTML(financial.net_income.toLocaleString()) : 'N/A'}</td>
+                            </tr>`;
+                    });
+                    html += `
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>`;
+                }
+                
+                if (data.outlook) {
+                    html += `
+                        <div class="response-section">
+                            <h4>🔮 향후 전망</h4>
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-top: 10px;">
+                                <div style="background: #e8f5e8; padding: 15px; border-radius: 8px; border-left: 4px solid #28a745;">
+                                    <h5 style="margin: 0 0 10px 0; color: #155724;">기본 시나리오</h5>
+                                    <div>매출: ${data.outlook.base.revenue_min ? escapeHTML(data.outlook.base.revenue_min.toLocaleString()) : 'N/A'} ~ ${data.outlook.base.revenue_max ? escapeHTML(data.outlook.base.revenue_max.toLocaleString()) : 'N/A'} KRW</div>
+                                    <div>영업이익: ${data.outlook.base.operating_income_min ? escapeHTML(data.outlook.base.operating_income_min.toLocaleString()) : 'N/A'} ~ ${data.outlook.base.operating_income_max ? escapeHTML(data.outlook.base.operating_income_max.toLocaleString()) : 'N/A'} KRW</div>
+                                </div>
+                                <div style="background: #fff3cd; padding: 15px; border-radius: 8px; border-left: 4px solid #ffc107;">
+                                    <h5 style="margin: 0 0 10px 0; color: #856404;">낙관적 시나리오</h5>
+                                    <div>매출: ${data.outlook.optimistic.revenue_min ? escapeHTML(data.outlook.optimistic.revenue_min.toLocaleString()) : 'N/A'} ~ ${data.outlook.optimistic.revenue_max ? escapeHTML(data.outlook.optimistic.revenue_max.toLocaleString()) : 'N/A'} KRW</div>
+                                    <div>영업이익: ${data.outlook.optimistic.operating_income_min ? escapeHTML(data.outlook.optimistic.operating_income_min.toLocaleString()) : 'N/A'} ~ ${data.outlook.optimistic.operating_income_min ? escapeHTML(data.outlook.optimistic.operating_income_min.toLocaleString()) : 'N/A'} KRW</div>
+                                </div>
+                                <div style="background: #f8d7da; padding: 15px; border-radius: 8px; border-left: 4px solid #dc3545;">
+                                    <h5 style="margin: 0 0 10px 0; color: #721c24;">보수적 시나리오</h5>
+                                    <div>매출: ${data.outlook.conservative.revenue_min ? escapeHTML(data.outlook.conservative.revenue_min.toLocaleString()) : 'N/A'} ~ ${data.outlook.conservative.revenue_max ? escapeHTML(data.outlook.conservative.revenue_max.toLocaleString()) : 'N/A'} KRW</div>
+                                    <div>영업이익: ${data.outlook.conservative.operating_income_min ? escapeHTML(data.outlook.conservative.operating_income_min.toLocaleString()) : 'N/A'} ~ ${data.outlook.conservative.operating_income_max ? escapeHTML(data.outlook.conservative.operating_income_max.toLocaleString()) : 'N/A'} KRW</div>
+                                </div>
+                            </div>
+                        </div>`;
+                }
+            } else {
+                // 다른 프롬프트 타입들: 기존 로직 유지
+                if (!promptType) {
+                    // 자유채팅: 자유형 답변만 표시 (헤더 없음)
+                    html = `
+                        <div class="response-section">
+                            <p>${escapeHTML(data.answer || '응답이 없습니다.')}</p>
+                        </div>
+                    `;
+                } else {
+                    // 템플릿 프롬프트: 기존 섹션 유지
+                    html = `
+                        <h4>🤖 ${headerTitle}</h4>
+                        <div class="response-section">
+                            <div><strong>💡 핵심 요약</strong></div>
+                            <p>${escapeHTML(data.answer || '응답이 없습니다.')}</p>
+                        </div>
+                        <div class="response-section">
+                            <div><strong>🔑 핵심 포인트</strong></div>
+                            <ul class="response-list">
+                                ${(data.key_points || []).map(point => `<li>${escapeHTML(point)}</li>`).join('')}
+                            </ul>
+                        </div>
+                        <div class="response-section">
+                            <div><strong>📋 구체적 제안사항</strong></div>
+                            <ul class="response-list">
+                                ${(data.recommendations || []).map(rec => `<li>${escapeHTML(rec)}</li>`).join('')}
+                            </ul>
+                        </div>
+                    `;
+                }
+                
+                // 프롬프트 타입별 추가 정보 표시
+                if (promptType === 1 && data.communication_tips) {
+                    html += `
+                        <div class="response-section">
+                            <h4>💬 커뮤니케이션 팁</h4>
+                            <ul class="response-list">
+                                ${data.communication_tips.map(tip => `<li>${escapeHTML(tip)}</li>`).join('')}
+                            </ul>
+                        </div>
+                    `;
+                }
+                
+                if (promptType === 2 && data.market_analysis) {
+                    html += `
+                        <div class="response-section">
+                            <h4>📊 시장 분석</h4>
+                            <div class="issue-meta">
+                                <span>시장 규모: ${escapeHTML(data.market_analysis.시장규모 || data.market_analysis.target_market_size || 'N/A')}</span>
+                                <span>경쟁 수준: ${escapeHTML(data.market_analysis.경쟁수준 || data.market_analysis.competition_level || 'N/A')}</span>
+                                <span>진입 장벽: ${escapeHTML(data.market_analysis.진입장벽 || data.market_analysis.entry_barriers || 'N/A')}</span>
+                            </div>
+                        </div>
+                    `;
+                }
+                
+                if (promptType === 3 && data.strategic_initiatives) {
+                    html += `
+                        <div class="response-section">
+                            <h4>🚀 전략적 사업</h4>
+                            <ul class="response-list">
+                                ${data.strategic_initiatives.map(initiative => `<li>${escapeHTML(initiative)}</li>`).join('')}
+                            </ul>
+                        </div>
+                    `;
+                }
             }
             
             // 원시 응답 데이터 표시 (토글) - 자유채팅에서는 숨김

@@ -61,15 +61,6 @@ from auth.jwt_decode import decode_jwt
 
 # 로거 설정
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
-
-# 콘솔 핸들러 추가 (로거가 없으면)
-if not logger.handlers:
-    console_handler = logging.StreamHandler()
-    console_handler.setLevel(logging.INFO)
-    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-    console_handler.setFormatter(formatter)
-    logger.addHandler(console_handler)
 
 # ---- JWT 인증 의존성 함수 ----
 async def verify_api_key(user_api_key: str = Header(None, alias="User-Api-Key")) -> str:
@@ -88,7 +79,6 @@ async def verify_api_key(user_api_key: str = Header(None, alias="User-Api-Key"))
     try:
         # 헤더가 제공되지 않은 경우 기본값 반환 (실제 서비스용)
         if not user_api_key:
-            logger.info("User-Api-Key 헤더가 제공되지 않음 - 기본 인증 모드로 진행")
             return "default_user"  # 또는 실제 서비스에서 사용할 기본 사용자 ID
         
         # JWT 토큰 디코딩 (서명 검증 없이 디코딩)
@@ -155,7 +145,7 @@ def _get_system_resource_snapshot() -> Dict[str, Any]:
     return snapshot
 
 def _log_system_resources(tag: str) -> None:
-    """시스템 리소스 스냅샷을 로그로 출력."""
+    """Log system resource snapshot."""
     snap = _get_system_resource_snapshot()
     if not snap:
         return
@@ -166,14 +156,18 @@ def _log_system_resources(tag: str) -> None:
     gpuu = snap.get("gpu_util_percent")
     gpum = snap.get("gpu_mem_used_mb")
     gpumt = snap.get("gpu_mem_total_mb")
-    parts = [
-        f"CPU {cpu}%" if cpu is not None else None,
-        f"MEM {memp}% ({memu}/{memt} MB)" if memp is not None else None,
-        f"GPU {gpuu}% ({gpum}/{gpumt} MB)" if gpuu is not None else None,
-    ]
-    msg = ", ".join([p for p in parts if p])
-    if msg:
-        logger.info(f"[{tag}] SYS {msg}")
+    
+    # Format: CPU: 5.5%, MEM: 6.7% (123/1231 MB)
+    parts = []
+    if cpu is not None:
+        parts.append(f"CPU: {cpu:.1f}%")
+    if memp is not None:
+        parts.append(f"MEM: {memp:.1f}% ({memu}/{memt} MB)")
+    if gpuu is not None:
+        parts.append(f"GPU: {gpuu:.1f}% ({gpum}/{gpumt} MB)")
+    
+    if parts:
+        logger.info(f"System resources: {', '.join(parts)}")
 
 # ---- 답변 캐싱 시스템 ----
 class ResponseCache:
@@ -185,8 +179,10 @@ class ResponseCache:
     
     def _generate_cache_key(self, function_name: str, **kwargs) -> str:
         """캐시 키 생성 (함수명 + 입력 파라미터들의 해시)"""
-        # 입력 파라미터들을 정렬된 문자열로 변환
+        # get_chatbot_response 함수에서 전달하는 cache_params만 사용
+        # (이미 함수 내에서 prompt_type: 4에 대한 특별 처리가 완료됨)
         sorted_params = sorted(kwargs.items())
+        
         param_string = f"{function_name}:{json.dumps(sorted_params, sort_keys=True)}"
         
         # SHA-256 해시 생성
@@ -209,12 +205,12 @@ class ResponseCache:
             # TTL 확인
             if current_time - cached_data['timestamp'] < self.ttl_seconds:
                 age_seconds = current_time - cached_data['timestamp']
-                logger.info(f"캐시 히트: {function_name} (키: {cache_key[:8]}..., 나이: {age_seconds:.1f}초, TTL: {self.ttl_seconds}초)")
+                logger.info(f"캐시 히트: {function_name} (key: {cache_key[:8]}..., time: {age_seconds:.1f}초, TTL: {self.ttl_seconds}초)")
                 return cached_data['response']
             else:
                 # 만료된 캐시 삭제
                 age_seconds = current_time - cached_data['timestamp']
-                logger.info(f"캐시 만료: {function_name} (키: {cache_key[:8]}..., 나이: {age_seconds:.1f}초)")
+                logger.info(f"캐시 만료: {function_name} (키: {cache_key[:8]}..., time: {age_seconds:.1f}초)")
                 del self.cache[cache_key]
         
         logger.info(f"캐시 미스: {function_name} (키: {cache_key[:8]}...)")
@@ -476,9 +472,9 @@ async def api_get_chatbot_response_templated(
 
         # 사용자 ID 로깅 (디버깅용)
         if user_idx == "default_user":
-            logger.info("기본 사용자 모드로 템플릿 챗봇 API 호출")
+            pass
         else:
-            logger.info(f"인증된 사용자 모드로 템플릿 챗봇 API 호출: userIdx={user_idx}")
+            pass
 
         result = await get_chatbot_response(
             prompt_type=request.prompt_type,
@@ -517,16 +513,15 @@ async def api_get_chatbot_response_templated(
 def get_user_info_from_biz_card(biz_card_idx: int) -> dict:
     """명함 인덱스로부터 사용자 정보 추출"""
     # 하드코딩으로 고정 (임시)
-    return {
-        "name": "홍길동",  # 하드코딩
-        "company": "삼성전자",  # 하드코딩
-        "position": "팀장",  # 하드코딩
-        "industry": "반도체 생산",  # 하드코딩
-        "cmpIdx": "123"  # 하드코딩
-    }
+    # return {
+    #     "name": "홍길동",  # 하드코딩
+    #     "company": "삼성전기 주식회사",  # 하드코딩
+    #     "position": "팀장",  # 하드코딩
+    #     "industry": "반도체 생산",  # 하드코딩
+    #     "cmpIdx": "123"  # 하드코딩
+    # }
     
     # 기존 코드 (주석 처리)
-    """
     try:
         biz_info = get_biz_card_info(biz_card_idx)
         if not biz_info:
@@ -553,29 +548,27 @@ def get_user_info_from_biz_card(biz_card_idx: int) -> dict:
     except Exception as e:
         logger.error(f"명함 정보 조회 실패: bizCardIdx={biz_card_idx}, error={e}")
         return {}
-    """
 
 def convert_biz_card_request_to_user_info(my_biz_card_idx: int, target_biz_card_idx: int) -> tuple[dict, dict]:
     """명함 인덱스를 기존 사용자 정보 형태로 변환"""
     # 하드코딩으로 고정 (임시)
-    my_user_info = {
-        "my_name": "홍길동",  # 하드코딩
-        "my_company": "삼성전자",  # 하드코딩
-        "my_position": "팀장",  # 하드코딩
-        "my_industry": "반도체 생산"  # 하드코딩
-    }
+    # my_user_info = {
+    #     "my_name": "홍길동",  # 하드코딩
+    #     "my_company": "셀트리온",  # 하드코딩
+    #     "my_position": "팀장",  # 하드코딩
+    #     "my_industry": "반도체 생산"  # 하드코딩
+    # }
     
-    target_user_info = {
-        "target_name": "김철수",  # 하드코딩
-        "target_company": "삼성전자",  # 하드코딩
-        "target_position": "과장",  # 하드코딩
-        "target_industry": "반도체 생산"  # 하드코딩
-    }
+    # target_user_info = {
+    #     "target_name": "김철수",  # 하드코딩
+    #     "target_company": "삼성전기 주식회사 주식회사",  # 하드코딩
+    #     "target_position": "과장",  # 하드코딩
+    #     "target_industry": "반도체 생산"  # 하드코딩
+    # }
     
-    return my_user_info, target_user_info
+    # return my_user_info, target_user_info
     
     # 기존 코드 (주석 처리)
-    """
     try:
         my_info = get_user_info_from_biz_card(my_biz_card_idx)
         target_info = get_user_info_from_biz_card(target_biz_card_idx)
@@ -603,7 +596,6 @@ def convert_biz_card_request_to_user_info(my_biz_card_idx: int, target_biz_card_
     except Exception as e:
         logger.error(f"명함 정보 변환 실패: my_biz_card_idx={my_biz_card_idx}, target_biz_card_idx={target_biz_card_idx}, error={e}")
         return {}, {}
-    """
 
 # ---- 환경 변수 파서 ----
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -630,6 +622,12 @@ EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
 USE_EMBED_DEDUP = _env_bool("USE_EMBED_DEDUP", False)
 DEFAULT_EMBED_DEDUP_THRESHOLD = _env_float("DEFAULT_EMBED_DEDUP_THRESHOLD", 0.85)
 
+# 프롬프트 타입별 모델 설정 (환경변수로 오버라이드 가능)
+PROMPT_TYPE_1_MODEL = os.getenv("PROMPT_TYPE_1_MODEL", OPENAI_MODEL)  # 관계 구축
+PROMPT_TYPE_2_MODEL = os.getenv("PROMPT_TYPE_2_MODEL", OPENAI_MODEL)  # 거래 전략
+PROMPT_TYPE_3_MODEL = os.getenv("PROMPT_TYPE_3_MODEL", OPENAI_MODEL)  # 전략 분석
+PROMPT_TYPE_4_MODEL = os.getenv("PROMPT_TYPE_4_MODEL", "gpt-4o-mini")     # 재무 분석 (기본값: gpt-4o, GPT-5 사용 가능)
+
 # ---- 기타 동작 플래그 ----
 
 REQUIRE_TARGET_COMPANY = _env_bool("REQUIRE_TARGET_COMPANY", False)
@@ -645,6 +643,9 @@ logger.info(f"[설정] 내부 RAG: {'ON' if USE_INTERNAL_SOURCES else 'OFF'}")
 
 logger.info(f"[설정] 관련성 체크: 임베딩 기반 추론 방식")
 
+# 프롬프트 타입별 모델 설정 로깅
+logger.info(f"[설정] 프롬프트 타입별 모델: 1번(관계구축)={PROMPT_TYPE_1_MODEL}, 2번(거래전략)={PROMPT_TYPE_2_MODEL}, 3번(전략분석)={PROMPT_TYPE_3_MODEL}, 4번(재무분석)={PROMPT_TYPE_4_MODEL}")
+
 # 프롬프트 타입별 임베딩/쿼리 프로파일
 PROMPT_TYPE_PROFILES: dict[int, dict[str, Any]] = {
     1: {  # 관계 구축
@@ -653,6 +654,7 @@ PROMPT_TYPE_PROFILES: dict[int, dict[str, Any]] = {
         "rss_query_limit": 2,
         "newsapi_keyword_limit": 2,
         "extra_candidates": ["협력", "파트너십", "커뮤니케이션", "조직", "고객", "신뢰"],
+        "model": PROMPT_TYPE_1_MODEL,  # 환경변수로 설정 가능
     },
     2: {  # 거래 전략
         "embed_top_n": 2,
@@ -660,6 +662,7 @@ PROMPT_TYPE_PROFILES: dict[int, dict[str, Any]] = {
         "rss_query_limit": 3,
         "newsapi_keyword_limit": 3,
         "extra_candidates": ["거래", "계약", "가격", "시장", "경쟁", "공급망"],
+        "model": PROMPT_TYPE_2_MODEL,  # 환경변수로 설정 가능
     },
     3: {  # 전략 분석
         "embed_top_n": 3,
@@ -667,6 +670,17 @@ PROMPT_TYPE_PROFILES: dict[int, dict[str, Any]] = {
         "rss_query_limit": 3,
         "newsapi_keyword_limit": 3,
         "extra_candidates": ["전략", "투자", "신규사업", "AI", "M&A", "확장"],
+        "model": PROMPT_TYPE_3_MODEL,  # 환경변수로 설정 가능
+    },
+    4: {  # 재무 분석 및 전망 (RSS 수집 없이 GPT 내장 지식만 활용)
+        "embed_top_n": 0,  # RSS 수집 비활성화
+        "embed_min_sim": 0.0,  # RSS 수집 비활성화
+        "rss_query_limit": 0,  # RSS 수집 비활성화
+        "newsapi_keyword_limit": 0,  # RSS 수집 비활성화
+        "extra_candidates": ["재무", "매출", "손익", "투자", "전망", "분석"],
+        "model": PROMPT_TYPE_4_MODEL,  # 환경변수로 설정 가능 (기본값: gpt-4o, GPT-5 사용 가능)
+        "skip_rss_collection": True,  # RSS 수집 완전 건너뛰기
+        "max_tokens": 1000,  # 재무 분석 전용 토큰 제한 (긴 답변 허용)
     },
 }
 
@@ -1311,65 +1325,78 @@ async def get_chatbot_response(
     allow_external: Optional[bool] = None
 ) -> Dict[str, Any]:
     
-    # 챗봇: 타입별(관계/거래/전략) 답변을 10초 내 생성하기 위한 경량 수집/컨텍스트 구성
-    logger.info(f"[get_chatbot_response] 시작: {target_company} (타입: {prompt_type}{' / 자유채팅' if (user_message and user_message.strip()) else ''})")
+    # Chatbot: Generate type-specific responses within 10 seconds using lightweight collection/context
+    logger.info(f"API: /chatbot/templated, Prompt type: {prompt_type}, Model: {PROMPT_TYPE_PROFILES.get(prompt_type, {}).get('model', 'default')}")
     _log_system_resources("get_chatbot_response")
     
     # 전체 시작 시간 기록
     total_start_time = time.time()
     
-    # 캐시 확인
-    cached_response = response_cache.get(
-        "get_chatbot_response",
-        prompt_type=prompt_type,
-        my_name=my_name,
-        my_company=my_company,
-        my_position=my_position,
-        my_industry=my_industry,
-        target_name=target_name,
-        target_company=target_company,
-        target_position=target_position,
-        target_industry=target_industry,
-        user_message=(user_message or "").strip(),
-        allow_external=allow_external
-    )
+    # 캐시 확인 (prompt_type: 4는 회사명만으로 캐시)
+    if prompt_type == 4:
+        # Financial analysis: Cache by company name only
+        cache_params = {
+            "prompt_type": prompt_type,
+            "target_company": target_company
+        }
+    else:
+        # Other prompt types: Cache by all parameters
+        cache_params = {
+            "prompt_type": prompt_type,
+            "my_name": my_name,
+            "my_company": my_company,
+            "my_position": my_position,
+            "my_industry": my_industry,
+            "target_name": target_name,
+            "target_company": target_company,
+            "target_position": target_position,
+            "target_industry": target_industry,
+            "user_message": (user_message or "").strip(),
+            "allow_external": allow_external
+        }
+    
+    cached_response = response_cache.get("get_chatbot_response", **cache_params)
     
     if cached_response:
         total_time = time.time() - total_start_time
-        logger.info(f"캐시된 응답 반환: 챗봇 프롬프트 타입 {prompt_type} (총 소요시간: {total_time:.2f}초)")
+        logger.info(f"Cache hit: prompt type {prompt_type}")
         return cached_response
 
     """챗봇 응답 생성 - 뉴스 API 기반 최신 정보 활용 (성능 개선)
     - 무분별한 호출 방지: 서버에서 관련성 임베딩 게이트(옵션)
     """
     
-            # 1단계: 캐시 뉴스만 사용
+            # 1단계: 프롬프트 타입별 RSS 수집 결정
     strategic_news: List[dict] = []
     news_collection_time = 0
+    intent_query_hint = ''
     
-    try:
-        start_time = time.time()
-        # 캐시 뉴스 선적용
-        cached_first = load_cached_news(target_company, max_items=3)
-        if cached_first:
-            for a in cached_first:
-                strategic_news.append(a)
-            logger.info(f"[get_chatbot_response] 캐시 뉴스 사용: {len(cached_first)}건")
-        # 캐시 뉴스만 사용
-        intent_query_hint = ''
-            
-    except Exception as e:
-        logger.warning(f"챗봇용 전략 뉴스 수집 실패: {e}")
-        strategic_news = []
-        news_collection_time = 0
-        intent_query_hint = ''
-    
-    # 2단계: 뉴스 정보를 프롬프트에 포함 + 의도 기반 쿼리 표시
-    news_context = ""
-    if strategic_news:
-        # JSONL 라우트에서 왔다면 summary 포함된 컨텍스트를 간결 예산으로 구성
+    # Skip RSS collection for prompt_type: 4 (financial analysis)
+    if prompt_type == 4:
+        pass
+    else:
         try:
-            # news_like dicts를 assemble 예산으로 문자열화(제목+요약)
+            start_time = time.time()
+            # Use cached news first
+            cached_first = load_cached_news(target_company, max_items=3)
+            if cached_first:
+                for a in cached_first:
+                    strategic_news.append(a)
+        except Exception as e:
+            strategic_news = []
+            news_collection_time = 0
+            logger.error(f"RSS news collection failed: {e}")
+    
+    # 2단계: 프롬프트 타입별 뉴스 컨텍스트 구성
+    news_context = ""
+    
+    if prompt_type == 4:
+        # Financial analysis: Use GPT internal knowledge only without RSS collection
+        news_context = ""
+    elif strategic_news:
+        # 다른 프롬프트 타입: 기존 RSS 뉴스 컨텍스트 구성
+        try:
+            # JSONL 라우트에서 왔다면 summary 포함된 컨텍스트를 간결 예산으로 구성
             assembled = apply_token_budget([
                 {
                     'title': it.get('title', ''),
@@ -1385,20 +1412,14 @@ async def get_chatbot_response(
                 title = article.get('title', '')[:50]
                 news_items.append(f'- {title}...')
             news_context = f"\n[최신 뉴스] {chr(10).join(news_items)}"
+        
         if intent_query_hint:
-            news_context += f"\n[의도 기반 키워드] {intent_query_hint}"
-        logger.info(f"생성된 news_context 길이: {len(news_context)}자 (캐시 기반)")
-        # 프롬프트 요약 로깅 (길이/제목만, 전문 미노출)
-        try:
-            titles = [a.get('title', '')[:40] for a in strategic_news[:3]]
-            logger.info(f"[get_chatbot_response] 프롬프트 뉴스제목: {titles}")
-        except Exception:
-            pass
+            news_context += f"\n[Intent-based keywords] {intent_query_hint}"
     else:
-        news_context = "\n[참고] 전략 뉴스 정보를 수집할 수 없어 일반적인 업계 지식을 바탕으로 답변합니다."
+        # No RSS news available
+        news_context = "\n[Note] Unable to collect strategic news, using general industry knowledge for response."
         if intent_query_hint:
-            news_context += f"\n[의도 기반 키워드] {intent_query_hint}"
-        logger.info("[get_chatbot_response] 캐시 뉴스 없음: 일반 지식으로 응답")
+            news_context += f"\n[Intent-based keywords] {intent_query_hint}"
     
     # 3단계: 프롬프트 타입별 상세 프롬프트 정의 (속도 최적화 버전)
     prompt_templates = {
@@ -1460,6 +1481,36 @@ JSON 형식으로만 응답하세요."""
 실제 뉴스 정보를 바탕으로 구체적이고 분석적인 답변을 제시해주세요.
 
 JSON 형식으로만 응답하세요."""
+        },
+        
+        4: {
+            "title": "재무 분석 및 전망",
+            "system_prompt": """당신은 재무 분석 전문가입니다. 한국어로만 답변하세요.
+
+**재무 분석 보고서 작성 지침:**
+
+1. **회사 개요**: 회사명, 업종, 주요 사업 영역
+2. **재무 현황 분석**: 
+   - 최근 3년간 매출액, 영업이익, 당기순이익 동향
+   - 성장률 및 수익성 지표 분석
+   - 재무 건전성 평가
+3. **시장 환경 분석**: 업계 동향, 경쟁사 현황, 시장 포지션
+4. **향후 전망**: 
+   - 1-2년 전망 (기본/낙관적/보수적 시나리오)
+   - 주요 성장 동력 및 리스크 요인
+5. **투자자 관점 제언**: 투자 가치, 리스크 관리 방안, 성장 전략
+
+**중요사항:**
+- 구체적인 수치와 근거를 포함하여 분석
+- 객관적이고 전문적인 톤으로 작성
+- 한국어로 자연스럽게 서술
+- 회사의 내부 지식을 활용하여 분석""",
+            "user_prompt_template": """{target_company}의 재무 분석 및 향후 전망을 분석해주세요.
+
+회사명: {target_company}
+분석 기간: 최근 3년간
+
+위 회사의 재무 현황, 시장 환경, 향후 전망을 종합적으로 분석하여 재무 분석 보고서 형태로 작성해주세요. 구체적인 수치와 근거를 포함하여 전문적이고 객관적인 분석을 제공해주세요."""
         }
     }
     
@@ -1474,6 +1525,7 @@ JSON 형식으로만 응답하세요."""
         }
     else:
         if prompt_type not in prompt_templates:
+            logger.error(f"Invalid prompt type: {prompt_type}")
             raise HTTPException(status_code=400, detail="유효하지 않은 프롬프트 타입입니다.")
         template = prompt_templates[prompt_type]
     
@@ -1498,23 +1550,35 @@ JSON 형식으로만 응답하세요."""
     }
     
     try:
-        # 5단계: 최적화된 설정으로 GPT 호출
-        logger.info(f"[get_chatbot_response] 프롬프트 길이: user={len(prompt_info['user_prompt'])}자, system={len(prompt_info['system_prompt'])}자")
+        # Step 5: GPT call with optimized settings
+        
+        # Model selection by prompt type
+        model_config = FAST_RESPONSE_CONFIG.copy()
+        if prompt_type and prompt_type in PROMPT_TYPE_PROFILES:
+            profile = PROMPT_TYPE_PROFILES[prompt_type]
+            if "model" in profile:
+                model_config["model"] = profile["model"]
+            # Apply max_tokens for type 4 (financial analysis)
+            if prompt_type == 4 and "max_tokens" in profile:
+                model_config["max_tokens"] = profile["max_tokens"]
         
         client = _get_openai_client()
         start_time = time.time()
         
-        response = await client.chat.completions.create(
-            messages=[
-                {"role": "system", "content": prompt_info["system_prompt"]},
-                {"role": "user", "content": prompt_info["user_prompt"]}
-            ],
-            **FAST_RESPONSE_CONFIG  # 챗봇 속도 최적화 설정 사용
-        )
+        try:
+            response = await client.chat.completions.create(
+                messages=[
+                    {"role": "system", "content": prompt_info["system_prompt"]},
+                    {"role": "user", "content": prompt_info["user_prompt"]}
+                ],
+                **model_config  # 프롬프트 타입별 최적화된 설정 사용
+            )
+        except Exception as api_error:
+            logger.error(f"OpenAI API call failed: prompt_type {prompt_type}, Error: {api_error}")
+            raise api_error
         
         response_time = time.time() - start_time
         content = response.choices[0].message.content.strip()
-        logger.info(f"[get_chatbot_response] 응답 생성 완료: {response_time:.2f}초")
         
         # 6단계: JSON 파싱 및 응답 구성 (강화된 파싱)
         try:
@@ -1545,36 +1609,73 @@ JSON 형식으로만 응답하세요."""
             }
             parsed_data["raw_response"] = content
             
-            # 응답을 캐시에 저장
-            response_cache.set(
-                "get_chatbot_response",
-                parsed_data,
-                prompt_type=prompt_type,
-                my_name=my_name,
-                my_company=my_company,
-                my_position=my_position,
-                my_industry=my_industry,
-                target_name=target_name,
-                target_company=target_company,
-                target_position=target_position,
-                target_industry=target_industry,
-                user_message=(user_message or "").strip(),
-                allow_external=allow_external
-            )
+            # prompt_type: 4 (재무 분석)의 경우 raw GPT 응답도 포함
+            if prompt_type == 4:
+                parsed_data["raw_gpt_response"] = content
             
-            # 총 소요시간 계산 및 로그 기록
+            # 응답을 캐시에 저장 (prompt_type: 4는 회사명만으로 캐시)
+            if prompt_type == 4:
+                # Financial analysis: Cache by company name only
+                cache_params = {
+                    "prompt_type": prompt_type,
+                    "target_company": target_company
+                }
+            else:
+                # Other prompt types: Cache by all parameters
+                cache_params = {
+                    "prompt_type": prompt_type,
+                    "my_name": my_name,
+                    "my_company": my_company,
+                    "my_position": my_position,
+                    "my_industry": my_industry,
+                    "target_name": target_name,
+                    "target_company": target_company,
+                    "target_position": target_position,
+                    "target_industry": target_industry,
+                    "user_message": (user_message or "").strip(),
+                    "allow_external": allow_external
+                }
+            
+            response_cache.set("get_chatbot_response", parsed_data, **cache_params)
+            
+            # Calculate total time and log
             total_time = time.time() - total_start_time
-            logger.info(f"[get_chatbot_response] 완료: 타입 {prompt_type} (총 소요시간: {total_time:.2f}초)")
+            logger.info(f"Total time: {total_time:.2f}s")
             _log_system_resources("get_chatbot_response")
             
             return parsed_data
             
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as json_error:
             total_time = time.time() - total_start_time
-            logger.warning(f"JSON 파싱 실패, 응답 길이: {len(content)}자, 앞 200자: {content[:200]} (총 소요시간: {total_time:.2f}초)")
+            logger.error(f"JSON parsing failed: prompt_type {prompt_type}, Error: {json_error}, Response: {content[:200]}...")
             
-            # 자유채팅의 경우 안전한 폴백 응답
-            if prompt_type is None:  # 자유채팅
+            # Total time 로그 추가
+            logger.info(f"Total time: {total_time:.2f}s")
+            
+            # prompt_type: 4 (재무 분석) 또는 자유채팅의 경우 안전한 폴백 응답
+            if prompt_type == 4:  # 재무 분석: raw 응답 반환
+                fallback_response = {
+                    "answer": "GPT 응답을 JSON으로 파싱할 수 없습니다.",
+                    "key_points": ["임시 폴백 응답", "JSON 파싱 실패"],
+                    "recommendations": ["질문을 더 구체화해 주세요", "키워드를 2개 이상 포함해 주세요"],
+                    "performance_metrics": {
+                        "error": "JSON 파싱 실패",
+                        "response_generation_time": f"{response_time:.2f}초",
+                        "total_time_seconds": total_time
+                    },
+                    "raw_response": content,
+                    "raw_gpt_response": content  # 재무 분석용 raw 응답
+                }
+                
+                # JSON 파싱 실패 시에도 캐시에 저장 (prompt_type: 4)
+                cache_params = {
+                    "prompt_type": prompt_type,
+                    "target_company": target_company
+                }
+                response_cache.set("get_chatbot_response", fallback_response, **cache_params)
+                
+                return fallback_response
+            elif prompt_type is None:  # 자유채팅
                 return {
                     "answer": f"내부 문서에서 찾은 정보를 바탕으로 답변드립니다: {content[:300]}...",
                     "key_points": ["내부 문서 기반 답변", "추가 확인 필요"],
@@ -1601,7 +1702,7 @@ JSON 형식으로만 응답하세요."""
             
     except Exception as e:
         total_time = time.time() - total_start_time
-        logger.error(f"챗봇 응답 생성 실패: {e} (총 소요시간: {total_time:.2f}초)")
+        logger.error(f"Chatbot response generation failed: prompt_type {prompt_type}, Error: {e}, Total time: {total_time:.2f}s")
         return {
             "answer": f"API 호출 실패: {e}",
             "key_points": ["임시 폴백 응답", "API 호출 실패"],
@@ -1690,7 +1791,9 @@ INTENT_BOOST_KEYWORDS = {
 PROMPT_TYPE_HINTS = {
     1: ['관계', '협력', '커뮤니케이션', '파트너십', '신뢰', '고객', '소통'],
     2: ['비즈니스', '거래', '계약', '시장', '가격', '경쟁', '협상', '수익', '비용', '시장규모', '경쟁수준', '진입장벽', '전략'],
-    3: ['전략', '투자', '성장', '신사업', '포지셔닝', '시장', '파트너십', 'ai', '기술', '확장']
+    3: ['전략', '투자', '성장', '신사업', '포지셔닝', '시장', '파트너십', 'ai', '기술', '확장'],
+    4: ['재무', 'IR', '실적', '매출', '영업이익', '순이익', '전망', '가이던스']
+
 }
 
 def _infer_prompt_type_from_text(text: Optional[str]) -> int:

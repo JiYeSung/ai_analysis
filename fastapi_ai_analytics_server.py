@@ -43,16 +43,16 @@ def install_requirements():
 # 의존성 자동 설치 실행
 install_requirements()
 
-from fastapi import FastAPI, Request, Depends, HTTPException, status
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi import FastAPI, Request, Depends, HTTPException, status, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 from dotenv import load_dotenv
-import secrets
 import logging
+from typing import Optional
+import secrets
 
 # --- 로깅 설정 ---
 logging.basicConfig(level=logging.INFO)
@@ -71,24 +71,26 @@ APP_TITLE = "AI Analytics API"
 APP_VERSION = "0.1.0"
 
 # --- 보안 설정 ---
-security = HTTPBasic()
-SWAGGER_USERNAME = os.getenv("SWAGGER_ID", "admin")
-SWAGGER_PASSWORD = os.getenv("SWAGGER_PWD", "admin123")
+SWAGGER_API_KEY = os.getenv("SWAGGER_API_KEY", "123123")
 
-def verify_swagger_credentials(credentials: HTTPBasicCredentials = Depends(security)):
-    """스웨거 UI 접근을 위한 Basic Auth 검증"""
-    is_username_correct = secrets.compare_digest(credentials.username, SWAGGER_USERNAME)
-    is_password_correct = secrets.compare_digest(credentials.password, SWAGGER_PASSWORD)
-    
-    if not (is_username_correct and is_password_correct):
+def verify_swagger_api_key(x_api_key: Optional[str] = Header(None)):
+    """스웨거 UI 접근을 위한 API Key 헤더 검증"""
+    if not x_api_key:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Basic"},
+            detail="API Key header is required",
+            headers={"WWW-Authenticate": "ApiKey"},
         )
     
-    logger.info(f"스웨거 인증 성공: {credentials.username}")
-    return credentials.username
+    if not secrets.compare_digest(x_api_key, SWAGGER_API_KEY):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API Key",
+            headers={"WWW-Authenticate": "ApiKey"},
+        )
+    
+    logger.info(f"스웨거 API Key 인증 성공")
+    return x_api_key
 
 # --- 앱 생성 ---
 app = FastAPI(
@@ -115,10 +117,10 @@ templates = Jinja2Templates(directory="templates")
 # --- 라우터 등록 ---
 app.include_router(business_strategy_router)   # /business-strategy/* (라우터 내부에서 이미 prefix 설정됨)
 
-# --- 커스텀 스웨거 UI (인증 필요) ---
+# --- 커스텀 스웨거 UI (인증 없이 접근 가능) ---
 @app.get("/docs", include_in_schema=False)
-async def custom_swagger_ui_html(username: str = Depends(verify_swagger_credentials)):
-    """인증이 필요한 커스텀 스웨거 UI"""
+async def custom_swagger_ui_html():
+    """인증 없이 접근 가능한 스웨거 UI"""
     return get_swagger_ui_html(
         openapi_url=app.openapi_url,
         title=f"{app.title} - Swagger UI",
@@ -136,13 +138,13 @@ async def custom_swagger_ui_html(username: str = Depends(verify_swagger_credenti
     )
 
 @app.get("/openapi.json", include_in_schema=False)
-async def get_openapi_endpoint(username: str = Depends(verify_swagger_credentials)):
-    """인증이 필요한 OpenAPI 스키마"""
+async def get_openapi_endpoint():
+    """인증 없이 접근 가능한 OpenAPI 스키마"""
     return get_openapi(
         title=app.title,
         version=app.version,
         openapi_version=app.openapi_version,
-        description="AI Analytics API with JWT Authentication",
+        description="AI Analytics API with API Key Authentication",
         routes=app.routes,
     )
 
@@ -165,10 +167,12 @@ def health():
 def swagger_auth_status():
     """스웨거 인증 설정 상태 확인"""
     return {
-        "swagger_username": SWAGGER_USERNAME,
-        "swagger_password_set": bool(SWAGGER_PASSWORD),
+        "auth_method": "API Key Header",
+        "header_name": "X-API-Key",
+        "api_key_set": bool(SWAGGER_API_KEY),
         "docs_url": "/docs",
-        "openapi_url": "/openapi.json"
+        "openapi_url": "/openapi.json",
+        "usage": "스웨거 UI 접근 시 헤더에 'X-API-Key: your-secret-api-key' 추가"
     }
 
 # --- 개발용 실행 ---
@@ -186,10 +190,9 @@ if __name__ == "__main__":
     print(f"📋 OpenAPI 스키마: http://127.0.0.1:{dev_port}/openapi.json")
     print(f"🔐 인증 상태 확인: http://127.0.0.1:{dev_port}/swagger-auth-status")
     print("=" * 60)
-    print(f"👤 스웨거 사용자명: {SWAGGER_USERNAME}")
-    print(f"🔑 스웨거 비밀번호: {'설정됨' if SWAGGER_PASSWORD else '설정되지 않음'}")
+    print(f"🔑 인증 방법: 헤더에 'X-API-Key: {SWAGGER_API_KEY}' 추가")
     print("=" * 60)
-    print("💡 .env 파일에서 SWAGGER_ID와 SWAGGER_PWD를 설정하세요")
+    print("💡 .env 파일에서 SWAGGER_API_KEY를 설정하세요")
     print("=" * 60)
     
     uvicorn.run(
