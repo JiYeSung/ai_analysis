@@ -129,7 +129,8 @@ def get_biz_card_info(biz_card_idx):
             bci.bizCardLevel as position,
             ci.KSIC10_BZC_NM as industry,
             bci.cmpIdx,
-            bci.linkBizCardIdx
+            bci.linkBizCardIdx,
+            ci.mgr_nm as ceo_name
         FROM biz_card_info bci
         LEFT JOIN company_info.cmp_info ci ON bci.cmpIdx = ci.cmpIdx
         WHERE bci.bizCardIdx = %s
@@ -163,7 +164,8 @@ def get_biz_card_info(biz_card_idx):
                     bci.bizCardLevel as position,
                     ci.KSIC10_BZC_NM as industry,
                     bci.cmpIdx,
-                    bci.linkBizCardIdx
+                    bci.linkBizCardIdx,
+                    ci.mgr_nm as ceo_name
                 FROM biz_card_info bci
                 LEFT JOIN company_info.cmp_info ci ON bci.cmpIdx = ci.cmpIdx
                 WHERE bci.bizCardIdx = %s
@@ -198,6 +200,7 @@ def get_biz_card_info(biz_card_idx):
             print(f"   - 기업명(정형화): {result.get('company')}")
             print(f"   - 직책: {result.get('position')}")
             print(f"   - 업종: {result.get('industry')}")
+            print(f"   - CEO: {result.get('ceo_name', 'N/A')}")
             if result.get('is_linked'):
                 print(f"   - 연결된 명함: {result.get('is_linked')}")
                 print(f"   - 원본 bizCardIdx: {result.get('original_biz_card_idx')}")

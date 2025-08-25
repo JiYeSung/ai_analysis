@@ -199,5 +199,5 @@ if __name__ == "__main__":
         "fastapi_ai_analytics_server:app",
         host="127.0.0.1",
         port=dev_port,  # 환경변수로 포트 설정
-        reload=True,
+        reload=False,
     )

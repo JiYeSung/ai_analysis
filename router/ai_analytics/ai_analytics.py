@@ -486,6 +486,7 @@ async def api_get_chatbot_response_templated(
             target_company=target_user_info["target_company"],
             target_position=target_user_info["target_position"],
             target_industry=target_user_info["target_industry"],
+            target_ceo_name=target_user_info.get("target_ceo_name"),  # 대표명 추가
             user_message=None,
             allow_external=TEMPLATED_ALLOW_EXTERNAL,
         )
@@ -543,7 +544,8 @@ def get_user_info_from_biz_card(biz_card_idx: int) -> dict:
             "company": company,
             "position": biz_info.get("position", ""),  # 선택사항
             "industry": biz_info.get("industry", ""),  # 선택사항
-            "cmpIdx": biz_info.get("cmpIdx", "")
+            "cmpIdx": biz_info.get("cmpIdx", ""),
+            "ceo_name": biz_info.get("ceo_name", "")  # 대표명 추가
         }
     except Exception as e:
         logger.error(f"명함 정보 조회 실패: bizCardIdx={biz_card_idx}, error={e}")
@@ -589,7 +591,8 @@ def convert_biz_card_request_to_user_info(my_biz_card_idx: int, target_biz_card_
             "target_name": target_info.get("name", ""),
             "target_company": target_info.get("company", ""),
             "target_position": target_info.get("position", ""),
-            "target_industry": target_info.get("industry", "")
+            "target_industry": target_info.get("industry", ""),
+            "target_ceo_name": target_info.get("ceo_name", "")  # 대표명 추가
         }
         
         return my_user_info, target_user_info
@@ -680,7 +683,7 @@ PROMPT_TYPE_PROFILES: dict[int, dict[str, Any]] = {
         "extra_candidates": ["재무", "매출", "손익", "투자", "전망", "분석"],
         "model": PROMPT_TYPE_4_MODEL,  # 환경변수로 설정 가능 (기본값: gpt-4o, GPT-5 사용 가능)
         "skip_rss_collection": True,  # RSS 수집 완전 건너뛰기
-        "max_tokens": 1000,  # 재무 분석 전용 토큰 제한 (긴 답변 허용)
+        "max_tokens": 1500,  # 재무 분석 전용 토큰 제한 (긴 답변 허용)
     },
 }
 
@@ -1321,6 +1324,7 @@ async def get_chatbot_response(
     target_company: str,
     target_position: str,
     target_industry: str,
+    target_ceo_name: Optional[str] = None,
     user_message: Optional[str] = None,
     allow_external: Optional[bool] = None
 ) -> Dict[str, Any]:
@@ -1489,28 +1493,37 @@ JSON 형식으로만 응답하세요."""
 
 **재무 분석 보고서 작성 지침:**
 
-1. **회사 개요**: 회사명, 업종, 주요 사업 영역
+1. **회사 개요**: 회사명, 업종, 주요 사업 영역, 대표자 정보
 2. **재무 현황 분석**: 
    - 최근 3년간 매출액, 영업이익, 당기순이익 동향
    - 성장률 및 수익성 지표 분석
    - 재무 건전성 평가
-3. **시장 환경 분석**: 업계 동향, 경쟁사 현황, 시장 포지션
-4. **향후 전망**: 
+3. **경영진 분석**: 대표자의 경영 방향성과 재무 성과 간의 연관성
+4. **시장 환경 분석**: 업계 동향, 경쟁사 현황, 시장 포지션
+5. **향후 전망**: 
    - 1-2년 전망 (기본/낙관적/보수적 시나리오)
    - 주요 성장 동력 및 리스크 요인
-5. **투자자 관점 제언**: 투자 가치, 리스크 관리 방안, 성장 전략
+6. **투자자 관점 제언**: 투자 가치, 리스크 관리 방안, 성장 전략
 
 **중요사항:**
 - 구체적인 수치와 근거를 포함하여 분석
 - 객관적이고 전문적인 톤으로 작성
 - 한국어로 자연스럽게 서술
-- 회사의 내부 지식을 활용하여 분석""",
-            "user_prompt_template": """{target_company}의 재무 분석 및 향후 전망을 분석해주세요.
-
-회사명: {target_company}
-분석 기간: 최근 3년간
-
-위 회사의 재무 현황, 시장 환경, 향후 전망을 종합적으로 분석하여 재무 분석 보고서 형태로 작성해주세요. 구체적인 수치와 근거를 포함하여 전문적이고 객관적인 분석을 제공해주세요."""
+- 회사의 내부 지식을 활용하여 분석
+- 대표자 정보가 제공된 경우, 이를 재무 분석에 연계하여 설명""",
+                       "user_prompt_template": """{target_company}의 재무 분석 및 향후 전망을 분석해주세요.
+       
+       **분석 대상 기업 정보:**
+       - 회사명: {target_company}
+       - 대표자: {target_ceo_name}
+       - 분석 기간: 최근 3년간
+       
+       **중요:** 
+       {target_ceo_name} 대표가 이끄는 {target_company}의 재무 성과를 분석해주세요.
+       
+       만약 대표자 정보가 "정보 없음"이거나 충분하지 않다면, "대표자 정보가 부족하여 정확한 재무 분석을 제공할 수 없습니다. 추가 정보가 필요합니다."라고 명시해주세요.
+       
+       위 회사의 재무 현황, 시장 환경, 향후 전망을 종합적으로 분석하여 재무 분석 보고서 형태로 작성해주세요. 구체적인 수치와 근거를 포함하여 전문적이고 객관적인 분석을 제공해주세요."""
         }
     }
     
@@ -1539,6 +1552,7 @@ JSON 형식으로만 응답하세요."""
         target_company=target_company,
         target_position=target_position,
         target_industry=target_industry,
+        target_ceo_name=target_ceo_name or "정보 없음",
         news_context=news_context,
         user_prompt=user_prompt if prompt_type is None else ""
     )
@@ -1548,6 +1562,11 @@ JSON 형식으로만 응답하세요."""
         "system_prompt": template["system_prompt"],
         "user_prompt": user_prompt
     }
+    
+    # 디버깅: prompt_type 4일 때 CEO 정보 로깅
+    if prompt_type == 4:
+        logger.info(f"Financial Analysis Prompt - Company: {target_company}, CEO: {target_ceo_name}")
+        logger.info(f"User Prompt: {user_prompt}")
     
     try:
         # Step 5: GPT call with optimized settings
