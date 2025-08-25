@@ -66,14 +66,14 @@ logger = logging.getLogger(__name__)
 # ---- 환경별 API 제한 유틸리티 ----
 def check_production_environment():
     """프로덕션 환경에서만 API 호출 허용"""
-    # 테스트 중일 때는 하드코딩으로 prd 환경 설정
-    current_environment = "prd"  # 하드코딩으로 prd 설정
+    from config.settings import Settings
+    settings = Settings()
     
-    if current_environment not in ["prd"]:
+    if settings.ENVIRONMENT not in ["production", "prd"]:
         from fastapi import HTTPException
         raise HTTPException(
             status_code=400, 
-            detail=f"이 API는 프로덕션 환경에서만 사용할 수 있습니다. 현재 환경: {current_environment}"
+            detail=f"이 API는 프로덕션 환경에서만 사용할 수 있습니다. 현재 환경: {settings.ENVIRONMENT}"
         )
 
 # ---- JWT 인증 의존성 함수 ----
@@ -346,7 +346,7 @@ class CompanyIssuesBizCardRequest(BizCardRequest):
 
 class ChatbotTemplatedBizCardRequest(BizCardRequest):
     """템플릿 챗봇 요청 모델 (명함 기반)"""
-    prompt_type: int = Field(..., description="프롬프트 타입 (1: 관계구축, 2: 거래전략, 3: 전략분석)", example=1)
+    prompt_type: int = Field(..., description="프롬프트 타입 (1: 관계구축, 2: 거래전략, 3: 전략분석, 4: 재무분석)", example=1)
     
     class Config:
         json_schema_extra = {
@@ -505,7 +505,7 @@ async def api_get_chatbot_response_free(
 
 
 
-@router.post("/chatbot/templated", summary="템플릿 챗봇", description="명함 인덱스를 통해 프롬프트 타입에 따라 관계구축, 거래전략, 전략분석 답변을 제공합니다.", response_model=ChatbotResponse)
+@router.post("/chatbot/templated", summary="템플릿 챗봇", description="명함 인덱스를 통해 프롬프트 타입에 따라 관계구축, 거래전략, 전략분석, 재무분석 답변을 제공합니다.", response_model=ChatbotResponse)
 async def api_get_chatbot_response_templated(
     request: ChatbotTemplatedBizCardRequest,
     user_idx: str = Depends(verify_api_key)
