@@ -54,13 +54,27 @@ import httpx
 from rag.simple import (
     apply_token_budget,
 )
-from db.navi.userinfo.crud import get_biz_card_info
+from db.navi.ai_analytics.crud import get_biz_card_info
+from db.navi.ai_analytics.crud import save_ai_analytics_result
 
 # JWT 인증 모듈 import
 from auth.jwt_decode import decode_jwt
 
 # 로거 설정
 logger = logging.getLogger(__name__)
+
+# ---- 환경별 API 제한 유틸리티 ----
+def check_production_environment():
+    """프로덕션 환경에서만 API 호출 허용"""
+    # 테스트 중일 때는 하드코딩으로 prd 환경 설정
+    current_environment = "prd"  # 하드코딩으로 prd 설정
+    
+    if current_environment not in ["prd"]:
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=400, 
+            detail=f"이 API는 프로덕션 환경에서만 사용할 수 있습니다. 현재 환경: {current_environment}"
+        )
 
 # ---- JWT 인증 의존성 함수 ----
 async def verify_api_key(user_api_key: str = Header(None, alias="User-Api-Key")) -> str:
@@ -392,6 +406,9 @@ async def api_get_chatbot_response_free(
 ) -> ChatbotResponse:
     """명함 기반 자유 챗봇 API"""
     try:
+        # 프로덕션 환경에서만 API 호출 허용
+        check_production_environment()
+        
         # 명함 인덱스 필수값 검증
         if not request.my_biz_card_idx or not request.target_biz_card_idx:
             raise HTTPException(status_code=400, detail="명함 인덱스는 필수값입니다.")
@@ -424,8 +441,49 @@ async def api_get_chatbot_response_free(
             target_company=target_user_info["target_company"],
             target_position=target_user_info["target_position"],
             target_industry=target_user_info["target_industry"],
+            target_ceo_name=target_user_info.get("target_ceo_name", ""),
             user_message=request.user_message or "",
         )
+
+        # DB에 AI 분석 결과 저장
+        try:
+            # 프롬프트 타입과 내용 구성
+            prompt_type = "free_chatbot"
+            
+            # biz_card_info에서 ownerUserIdx 조회
+            from db.navi.ai_analytics.crud import get_owner_user_idx_from_biz_card
+            owner_user_idx = get_owner_user_idx_from_biz_card(request.my_biz_card_idx)
+            
+            if owner_user_idx:
+                # 실제 GPT API에 전달되는 전체 프롬프트 구성
+                system_prompt = "자유 채팅 어시스턴트. JSON만 응답: {\n  \"answer\": \"자유 형식 답변\",\n  \"key_points\": [\"핵심1\", \"핵심2\"],\n  \"recommendations\": [\"제안1\", \"제안2\"]\n}"
+                user_prompt = f"자유 질문: {(request.user_message or '').strip()}\n\n상황 정보(요약):\n내: {my_user_info['my_name']}({my_user_info['my_company']}, {my_user_info['my_position']}, {my_user_info['my_industry']})\n상대: {target_user_info['target_name']}({target_user_info['target_company']}, {target_user_info['target_position']}, {target_user_info['target_industry']})\n\n질문에 자연스럽고 간결하게 답하세요."
+                
+                # 전체 프롬프트를 promptText에 저장
+                prompt_text = f"System: {system_prompt}\n\nUser: {user_prompt}"
+                
+                # 캐시 히트 여부 확인 (result에서 확인)
+                is_cache_hit = False
+                if isinstance(result, dict) and "performance_metrics" in result:
+                    # performance_metrics에 cache_hit 정보가 있으면 사용
+                    is_cache_hit = result.get("performance_metrics", {}).get("cache_hit", False)
+                
+                # DB 저장 (비동기로 실행하여 응답 속도에 영향 없도록)
+                import asyncio
+                asyncio.create_task(
+                    save_ai_analytics_result(
+                        prompt_type=prompt_type,
+                        prompt_text=prompt_text,
+                        user_idx=owner_user_idx,
+                        biz_card_idx=request.my_biz_card_idx,
+                        is_cache_hit=is_cache_hit
+                    )
+                )
+                logger.info(f"AI 분석 결과 DB 저장 작업 시작: promptType={prompt_type}, userIdx={owner_user_idx}, is_cache_hit={is_cache_hit}")
+            else:
+                logger.warning(f"ownerUserIdx를 찾을 수 없어 DB 저장을 건너뜁니다: bizCardIdx={request.my_biz_card_idx}")
+        except Exception as db_error:
+            logger.error(f"DB 저장 작업 시작 실패: {db_error}")
 
         raw_response = None
         if isinstance(result, dict):
@@ -454,6 +512,9 @@ async def api_get_chatbot_response_templated(
 ) -> ChatbotResponse:
     """명함 기반 템플릿 챗봇 API"""
     try:
+        # 프로덕션 환경에서만 API 호출 허용
+        check_production_environment()
+        
         # 명함 인덱스 필수값 검증
         if not request.my_biz_card_idx or not request.target_biz_card_idx:
             raise HTTPException(status_code=400, detail="명함 인덱스는 필수값입니다.")
@@ -490,6 +551,55 @@ async def api_get_chatbot_response_templated(
             user_message=None,
             allow_external=TEMPLATED_ALLOW_EXTERNAL,
         )
+        
+        # 디버깅: result 내용 로그 출력
+        logger.info(f"=== 템플릿 챗봇 API 디버깅 ===")
+        logger.info(f"prompt_type: {request.prompt_type}")
+        logger.info(f"result type: {type(result)}")
+        if isinstance(result, dict):
+            logger.info(f"result keys: {list(result.keys())}")
+            if "prompt_info" in result:
+                logger.info(f"prompt_info found: {result['prompt_info']}")
+            else:
+                logger.info("prompt_info NOT found in result")
+        else:
+            logger.info(f"result is not dict: {result}")
+
+        # DB에 AI 분석 결과 저장
+        try:
+            # 프롬프트 타입과 내용 구성
+            prompt_type = f"templated_chatbot_{request.prompt_type}"
+            
+            # biz_card_info에서 ownerUserIdx 조회
+            from db.navi.ai_analytics.crud import get_owner_user_idx_from_biz_card
+            owner_user_idx = get_owner_user_idx_from_biz_card(request.my_biz_card_idx)
+            
+            if owner_user_idx:
+                # result에서 prompt_info 추출하여 전체 프롬프트 구성
+                if isinstance(result, dict) and "prompt_info" in result:
+                    prompt_info = result["prompt_info"]
+                    system_prompt = prompt_info.get("system_prompt", "")
+                    user_prompt = prompt_info.get("user_prompt", "")
+                    prompt_text = f"System: {system_prompt}\n\nUser: {user_prompt}"
+                else:
+                    # fallback: 기본 프롬프트 정보
+                    prompt_text = f"템플릿 챗봇 - 프롬프트 타입: {request.prompt_type}"
+                
+                # DB 저장 (비동기로 실행하여 응답 속도에 영향 없도록)
+                import asyncio
+                asyncio.create_task(
+                    save_ai_analytics_result(
+                        prompt_type=prompt_type,
+                        prompt_text=prompt_text,
+                        user_idx=owner_user_idx,
+                        biz_card_idx=request.my_biz_card_idx
+                    )
+                )
+                logger.info(f"AI 분석 결과 DB 저장 작업 시작: promptType={prompt_type}, userIdx={owner_user_idx}")
+            else:
+                logger.warning(f"ownerUserIdx를 찾을 수 없어 DB 저장을 건너뜁니다: bizCardIdx={request.my_biz_card_idx}")
+        except Exception as db_error:
+            logger.error(f"DB 저장 작업 시작 실패: {db_error}")
 
         raw_response = None
         if isinstance(result, dict):
@@ -654,8 +764,8 @@ PROMPT_TYPE_PROFILES: dict[int, dict[str, Any]] = {
     1: {  # 관계 구축
         "embed_top_n": 2,
         "embed_min_sim": 0.60,
-        "rss_query_limit": 2,
-        "newsapi_keyword_limit": 2,
+        "rss_query_limit": 6,
+        "newsapi_keyword_limit": 6,
         "extra_candidates": ["협력", "파트너십", "커뮤니케이션", "조직", "고객", "신뢰"],
         "model": PROMPT_TYPE_1_MODEL,  # 환경변수로 설정 가능
     },
@@ -724,6 +834,168 @@ def build_article_text_for_embedding(article: dict) -> str:
     title = article.get('title', '') or ''
     body = article.get('summary') or article.get('description') or ''
     return f"{title}\n{body}".strip()
+
+async def remove_duplicate_news(articles: List[dict], company_name: str, similarity_threshold: float = 0.3) -> List[dict]:
+    """
+    기사 리스트에서 제목 기반으로 중복을 제거합니다.
+    (1차 중복 제거용)
+    """
+    if not articles:
+        return []
+    
+    logger.info(f"[remove_duplicate_news] 중복제거 시작: {len(articles)}개 기사")
+    logger.info(f"[remove_duplicate_news] 유사도 임계값: {similarity_threshold}")
+    
+    seen_titles = set()
+    unique_articles = []
+    
+    for article in articles:
+        title = article.get('title', '')
+        if title and title not in seen_titles:
+            unique_articles.append(article)
+            seen_titles.add(title)
+    
+    logger.info(f"[remove_duplicate_news] 중복제거 완료: {len(unique_articles)}개 기사")
+    return unique_articles
+
+async def check_business_relevance(
+    user_message: str,
+    company_context: str,
+    my_name: str = "",
+    my_company: str = "",
+    my_position: str = "",
+    my_industry: str = "",
+    target_name: str = "",
+    target_company: str = "",
+    target_position: str = "",
+    target_industry: str = "",
+    target_ceo_name: str = "",
+    relevance_threshold: float = 0.5
+) -> Tuple[bool, float]:
+    """사용자 질문이 비즈니스 맥락과 관련이 있는지 임베딩 기반으로 검사 + 포괄적 가산점 로직"""
+    try:
+        # 사용자 질문과 비즈니스 맥락을 임베딩
+        texts = [user_message, company_context]
+        embeddings = await _embed_texts(texts)
+        
+        if len(embeddings) != 2:
+            return False, 0.0
+        
+        # 코사인 유사도 계산
+        base_similarity = _cosine_similarity(embeddings[0], embeddings[1])
+        
+        # 임베딩 기반 가산점 로직 (명함 데이터 기반 강화)
+        bonus_score = 0.0
+        
+        # 명함 정보들을 임베딩하여 사용자 질문과의 유사도 계산
+        try:
+            # 명함 정보들을 개별적으로 임베딩
+            name_entities = []
+            if target_name and target_name.strip():
+                name_entities.append(f"이름: {target_name.strip()}")
+            if my_name and my_name.strip():
+                name_entities.append(f"내이름: {my_name.strip()}")
+            if target_company and target_company.strip():
+                name_entities.append(f"회사: {target_company.strip()}")
+            if my_company and my_company.strip():
+                name_entities.append(f"내회사: {my_company.strip()}")
+            if target_ceo_name and target_ceo_name.strip():
+                name_entities.append(f"CEO: {target_ceo_name.strip()}")
+            if target_position and target_position.strip():
+                name_entities.append(f"직책: {target_position.strip()}")
+            if my_position and my_position.strip():
+                name_entities.append(f"내직책: {my_position.strip()}")
+            if target_industry and target_industry.strip():
+                name_entities.append(f"업종: {target_industry.strip()}")
+            if my_industry and my_industry.strip():
+                name_entities.append(f"내업종: {my_industry.strip()}")
+            
+            if name_entities:
+                # 사용자 질문과 각 명함 정보의 유사도 계산
+                entity_texts = [user_message] + name_entities
+                entity_embeddings = await _embed_texts(entity_texts)
+                
+                if len(entity_embeddings) > 1:
+                    user_embedding = entity_embeddings[0]
+                    
+                    # 각 명함 정보와의 유사도 계산 및 가산점 부여
+                    for i, entity in enumerate(name_entities, 1):
+                        if i < len(entity_embeddings):
+                            entity_embedding = entity_embeddings[i]
+                            similarity = _cosine_similarity(user_embedding, entity_embedding)
+                            
+                            # 유사도가 높을수록 높은 가산점 부여
+                            if similarity > 0.8:
+                                if "이름:" in entity:
+                                    bonus_score += 0.25  # 이름: 매우 높은 가산점
+                                    logger.info(f"[check_business_relevance] 이름 유사도 {similarity:.3f}로 가산점 0.25 부여")
+                                elif "회사:" in entity:
+                                    bonus_score += 0.22  # 회사: 매우 높은 가산점
+                                    logger.info(f"[check_business_relevance] 회사 유사도 {similarity:.3f}로 가산점 0.22 부여")
+                                elif "CEO:" in entity:
+                                    bonus_score += 0.20  # CEO: 높은 가산점
+                                    logger.info(f"[check_business_relevance] CEO 유사도 {similarity:.3f}로 가산점 0.20 부여")
+                                elif "직책:" in entity:
+                                    bonus_score += 0.18  # 직책: 높은 가산점
+                                    logger.info(f"[check_business_relevance] 직책 유사도 {similarity:.3f}로 가산점 0.18 부여")
+                                elif "업종:" in entity:
+                                    bonus_score += 0.12  # 업종: 중간 가산점
+                                    logger.info(f"[check_business_relevance] 업종 유사도 {similarity:.3f}로 가산점 0.12 부여")
+                            elif similarity > 0.6:
+                                # 중간 유사도에도 가산점 부여 (절반)
+                                if "이름:" in entity:
+                                    bonus_score += 0.12
+                                elif "회사:" in entity:
+                                    bonus_score += 0.11
+                                elif "CEO:" in entity:
+                                    bonus_score += 0.10
+                                elif "직책:" in entity:
+                                    bonus_score += 0.09
+                                elif "업종:" in entity:
+                                    bonus_score += 0.06
+                                logger.info(f"[check_business_relevance] 중간 유사도 {similarity:.3f}로 절반 가산점 부여")
+                            elif similarity > 0.4:
+                                # 낮은 유사도에도 소폭 가산점 부여 (1/4)
+                                if "이름:" in entity:
+                                    bonus_score += 0.06
+                                elif "회사:" in entity:
+                                    bonus_score += 0.05
+                                elif "CEO:" in entity:
+                                    bonus_score += 0.05
+                                elif "직책:" in entity:
+                                    bonus_score += 0.04
+                                elif "업종:" in entity:
+                                    bonus_score += 0.03
+                                logger.info(f"[check_business_relevance] 낮은 유사도 {similarity:.3f}로 소폭 가산점 부여")
+            
+            # 명함 데이터 품질 보너스 (추가 가산점)
+            data_quality_bonus = 0.0
+            if target_name and target_company and target_position:
+                data_quality_bonus += 0.05  # 핵심 정보 완성도 보너스
+            if target_ceo_name:
+                data_quality_bonus += 0.03  # CEO 정보 추가 보너스
+            if my_name and my_company:
+                data_quality_bonus += 0.03  # 내 정보 완성도 보너스
+            
+            if data_quality_bonus > 0:
+                bonus_score += data_quality_bonus
+                logger.info(f"[check_business_relevance] 명함 데이터 품질 보너스: {data_quality_bonus:.3f}")
+                
+        except Exception as e:
+            logger.warning(f"[check_business_relevance] 임베딩 기반 가산점 계산 실패: {e}")
+            # 임베딩 실패 시 기본 가산점 로직으로 폴백
+            bonus_score = 0.1  # 기본 가산점
+        
+        # 최종 유사도 = 기본 유사도 + 가산점 (최대 1.0)
+        final_similarity = min(1.0, base_similarity + bonus_score)
+        
+        logger.info(f"[check_business_relevance] 기본 유사도: {base_similarity:.3f}, 가산점: {bonus_score:.3f}, 최종 유사도: {final_similarity:.3f}, 임계값: {relevance_threshold}")
+        
+        return final_similarity >= relevance_threshold, final_similarity
+        
+    except Exception as e:
+        logger.error(f"[check_business_relevance] 임베딩 검사 실패: {e}")
+        return True, 0.0  # 에러 시 기본적으로 허용
 
 async def remove_duplicate_news_embeddings(
     articles: List[dict],
@@ -811,6 +1083,7 @@ def generate_news_queries_from_meta(
     target_name: str,
     target_position: str,
     target_industry: str,
+    target_ceo_name: Optional[str] = None,
     prompt_type: Optional[int] = None,
     intent_keywords: Optional[List[str]] = None,
     max_queries: int = 6
@@ -819,14 +1092,60 @@ def generate_news_queries_from_meta(
 
     - 회사명+직책/업종/의도키워드/프롬프트타입 힌트를 조합
     - UI에서 입력된 메타를 직접 반영
+    - 대표이름이 있으면 검색어에 포함하여 정확도 향상
+    - prompt_type: 1 (기업이슈 분석)일 때는 대표이름과 회사명만 사용
     """
     queries: List[str] = []
+    
+    # prompt_type: 1 (기업이슈 분석)일 때는 대표이름과 회사명만 사용
+    # "회사명 뉴스", "회사명 최신" 같은 일반 키워드는 사용하지 않음
+    if prompt_type == 1:
+        queries = []
+        
+        # 대표이름이 있으면 검색어에 포함 (기업이슈 분석 정확도 향상)
+        if target_ceo_name and target_ceo_name.strip():
+            ceo_name = target_ceo_name.strip()
+            queries.extend([
+                f"{company_name} {ceo_name}",
+                f"{ceo_name} {company_name}",
+                f"{company_name} 대표 {ceo_name}",
+                f"{ceo_name} 대표이사 {company_name}"
+            ])
+        else:
+            # 대표이름이 없는 경우에만 회사명 단독 사용
+            queries = [company_name]
+        
+        # 중복 제거 및 상한 적용
+        seen: set[str] = set()
+        ordered: List[str] = []
+        for q in queries:
+            q = (q or '').strip()
+            if not q:
+                continue
+            if q not in seen:
+                seen.add(q)
+                ordered.append(q)
+            if len(ordered) >= max_queries:
+                break
+        return ordered
+    
+    # 다른 프롬프트 타입들은 기존 로직 사용 (뉴스, 최신 등 일반 키워드 포함)
     base = [
         company_name,
         f"{company_name} 뉴스",
         f"{company_name} 최신",
     ]
     queries.extend(base)
+
+    # 대표이름이 있으면 검색어에 포함 (기업이슈 분석 정확도 향상)
+    if target_ceo_name and target_ceo_name.strip():
+        ceo_name = target_ceo_name.strip()
+        queries.extend([
+            f"{company_name} {ceo_name}",
+            f"{ceo_name} {company_name}",
+            f"{company_name} 대표 {ceo_name}",
+            f"{ceo_name} 대표이사 {company_name}"
+        ])
 
     # 직책 → 주제 키워드 파생 (직책 텍스트 자체는 쿼리에 넣지 않음)
     role_topics = derive_role_topics([my_position, target_position])
@@ -1114,7 +1433,8 @@ async def get_company_issues(
     target_name: str,
     target_company: str,
     target_position: str,
-    target_industry: str
+    target_industry: str,
+    target_ceo_name: Optional[str] = None
 ) -> Dict[str, Any]:
     
     # 기업 이슈 분석: 대상 회사의 최신/전략 이슈를 2~3개로 요약하여 미팅 준비용 컨텍스트 제공
@@ -1135,18 +1455,26 @@ async def get_company_issues(
         target_company=target_company,
         target_position=target_position,
         target_industry=target_industry,
-        
+        target_ceo_name=target_ceo_name
     )
     
     if cached_response:
         total_time = time.time() - total_start_time
         logger.info(f"캐시된 응답 반환: {target_company} 기업 이슈 (총 소요시간: {total_time:.2f}초)")
+        
+        # 캐시 히트 정보 추가
+        if isinstance(cached_response, dict):
+            if "performance_metrics" not in cached_response:
+                cached_response["performance_metrics"] = {}
+            cached_response["performance_metrics"]["cache_hit"] = True
+            cached_response["performance_metrics"]["cache_response_time"] = f"{total_time:.2f}초"
+        
         return cached_response
 
     """기업 이슈 요약 생성 (성능 개선 버전)
     
     구조:
-    1. RSS로 상대 기업명 검색하여 최근 뉴스 3개 수집
+    1. RSS로 상대 기업명 검색하여 최근 뉴스 3개 수집 (대표이름 포함 검색어로 정확도 향상)
     2. 병렬 처리로 개별 기사 요약 생성 (속도 향상)
     3. 배치 요청으로 통합 요약 생성 (API 호출 최소화)
     """
@@ -1169,28 +1497,29 @@ async def get_company_issues(
             except Exception:
                 pre_intent_keywords = []
 
-            # RSS/전략 뉴스 수집
+            # RSS/전략 뉴스 수집 (대표이름 포함 검색어로 정확도 향상)
             real_news: List[dict] = []
             strategic_news = await get_company_strategic_news(
                 target_company,
-                max_articles=6,
+                max_articles=8,
                 my_company=my_company,
                 my_position=my_position,
                 my_industry=my_industry,
                 target_name=target_name,
                 target_position=target_position,
                 target_industry=target_industry,
-                prompt_type=3,
+                target_ceo_name=target_ceo_name,
+                prompt_type=1,
                 intent_keywords=pre_intent_keywords,
                 user_message=None,
-                rss_query_limit=4,
-                newsapi_keyword_limit=4
+                rss_query_limit=6,
+                newsapi_keyword_limit=6
             )
             if strategic_news:
                 for a in strategic_news:
                     a.setdefault('origin', 'external')
                 real_news.extend(strategic_news)
-                logger.info(f"[get_company_issues] RSS 기반 뉴스 수집: {len(strategic_news)}건")
+                logger.info(f"[get_company_issues] RSS 기반 뉴스 수집: {len(strategic_news)}건 (대표이름 포함 검색어 사용)")
     except Exception as e:
         logger.info(f"[get_company_issues] 뉴스 수집 실패: {e}")
         real_news = []
@@ -1207,7 +1536,7 @@ async def get_company_issues(
                 target_company=target_company,
                 target_position=target_position,
                 target_industry=target_industry,
-                prompt_type=3,
+                prompt_type=1,
                 extra_query="기업 이슈 및 전략 분석"
             )
         except Exception:
@@ -1229,10 +1558,12 @@ async def get_company_issues(
             scored.append((score, a))
 
         scored.sort(key=lambda x: x[0], reverse=True)
-        # 최종 최소 2개까지 허용(3개가 없으면 2개라도 반환)
+        # 최종 최소 1개까지 허용(3개가 없으면 2개, 2개도 없으면 1개라도 반환)
         top = [a for _, a in scored[:3]]
         if len(top) < 2 and len(scored) >= 2:
             top = [scored[0][1], scored[1][1]]
+        elif len(top) < 1 and len(scored) >= 1:
+            top = [scored[0][1]]
         real_news = top
         # 실제 뉴스가 충분히 수집된 경우
         source_type = "rss"
@@ -1260,6 +1591,11 @@ async def get_company_issues(
             pass
         
         # 5단계: 최종 응답 구성
+        # 뉴스 컨텍스트 구성 (실제 GPT API에 전달되는 내용과 동일)
+        news_context = ""
+        for i, article in enumerate(detailed_issues):
+            news_context += f"{i+1}. {article.get('title', '')}: {article.get('summary', '')[:100]}...\n"
+        
         response_data = {
             "summary": summary_data.get("summary", f"{target_company} 최신 이슈"),
             "issues": detailed_issues,
@@ -1272,6 +1608,10 @@ async def get_company_issues(
                 "total_optimization_time": f"{parallel_time + batch_time:.2f}초",
                 "api_calls_reduced": "4회 → 4회 (병렬 처리로 속도 향상)",
                 "raw_response": f"RSS에서 수집된 실제 뉴스: {len(real_news)}개 (소스: {source_type})"
+            },
+            "prompt_info": {
+                "system_prompt": "뉴스 분석 전문가. 실제 내용만 바탕으로 분석. JSON 형식으로만 응답.",
+                "user_prompt": f"{target_company} 뉴스 분석:\n{news_context}\n\nJSON 형식으로만 응답:\n{{\n    \"summary\": \"전체 요약 (80자 이내)\",\n    \"integrated_summary\": \"3개 이슈 통합 요약 (200자 이내)\",\n    \"market_trends\": [\"트렌드1\", \"트렌드2\", \"트렌드3\"],\n    \"recommended_actions\": [\"액션1\", \"액션2\", \"액션3\"]\n}}"
             }
         }
         
@@ -1286,7 +1626,8 @@ async def get_company_issues(
             target_name=target_name,
             target_company=target_company,
             target_position=target_position,
-            target_industry=target_industry
+            target_industry=target_industry,
+            target_ceo_name=target_ceo_name
         )
         
         # 총 소요시간 계산 및 로그 기록
@@ -1309,13 +1650,16 @@ async def get_company_issues(
             "error": "rss_empty",
             "total_time_seconds": total_time,
             "raw_response": "RSS 결과 없음"
+        },
+        "prompt_info": {
+            "system_prompt": "뉴스 분석 전문가. 실제 내용만 바탕으로 분석. JSON 형식으로만 응답.",
+            "user_prompt": f"{target_company} 뉴스 분석:\n\nRSS에서 최근 뉴스를 찾지 못했습니다. 검색어를 조정해 시도해 주세요.\n\nJSON 형식으로만 응답:\n{{\n    \"summary\": \"전체 요약 (80자 이내)\",\n    \"integrated_summary\": \"3개 이슈 통합 요약 (200자 이내)\",\n    \"market_trends\": [\"트렌드1\", \"트렌드2\", \"트렌드3\"],\n    \"recommended_actions\": [\"액션1\", \"액션2\", \"액션3\"]\n}}"
         }
     }
 
 # ---- 챗봇 기능 (성능 개선 버전) ----
-@retry_on_invalid_json(max_retries=3)
-async def get_chatbot_response(
-    prompt_type: int,
+
+async def get_free_mode_cached_answer(
     my_name: str,
     my_company: str,
     my_position: str,
@@ -1324,6 +1668,187 @@ async def get_chatbot_response(
     target_company: str,
     target_position: str,
     target_industry: str,
+    target_ceo_name: str = "",
+    user_message: str = ""
+) -> Dict[str, Any]:
+    """자유채팅 모드에서 사용자의 자유로운 질문에 답변하는 함수"""
+    logger.info(f"API: /chatbot/free, Free mode chat")
+    _log_system_resources("get_free_mode_cached_answer")
+    
+    # 전체 시작 시간 기록
+    total_start_time = time.time()
+    
+    # 캐시 확인
+    cache_params = {
+        "my_name": my_name,
+        "my_company": my_company,
+        "my_position": my_position,
+        "my_industry": my_industry,
+        "target_name": target_name,
+        "target_company": target_company,
+        "target_position": target_position,
+        "target_industry": target_industry,
+        "user_message": user_message.strip()
+    }
+    
+    cached_response = response_cache.get("get_free_mode_cached_answer", **cache_params)
+    
+    if cached_response:
+        total_time = time.time() - total_start_time
+        logger.info(f"Cache hit: free mode chat")
+        
+        # 캐시 히트 정보 추가
+        if isinstance(cached_response, dict):
+            if "performance_metrics" not in cached_response:
+                cached_response["performance_metrics"] = {}
+            cached_response["performance_metrics"]["cache_hit"] = True
+            cached_response["performance_metrics"]["cache_response_time"] = f"{total_time:.2f}초"
+        
+        return cached_response
+    
+    # 비즈니스 관련성 검사 (포괄적 가산점 로직)
+    company_context = f"{my_company} {my_position} {my_industry} {target_company} {target_position} {target_industry}"
+    is_relevant, similarity_score = await check_business_relevance(
+        user_message, 
+        company_context, 
+        my_name, 
+        my_company, 
+        my_position, 
+        my_industry, 
+        target_name, 
+        target_company, 
+        target_position, 
+        target_industry, 
+        target_ceo_name,
+        relevance_threshold=0.5  # 임계값을 0.5로 설정
+    )
+    
+    if not is_relevant:
+        logger.info(f"[get_free_mode_cached_answer] 관련성 부족: 유사도 {similarity_score:.3f}")
+        return {
+            "answer": "죄송합니다. 질문이 비즈니스 맥락과 관련이 없어 답변을 제공할 수 없습니다. 비즈니스, 전략, 협력, 시장 등과 관련된 질문을 해주세요.",
+            "performance_metrics": {
+                "relevance_check": "failed",
+                "similarity_score": similarity_score,
+                "total_time_seconds": time.time() - total_start_time,
+                "raw_response": "관련성 부족으로 차단"
+            }
+        }
+    
+    logger.info(f"[get_free_mode_cached_answer] 관련성 확인됨: 유사도 {similarity_score:.3f}")
+    
+    # news_store.json에서 관련 뉴스 검색
+    relevant_news = []
+    try:
+        # 회사명 기반으로 관련 뉴스 검색
+        search_companies = [target_company, my_company]
+        for company in search_companies:
+            if company and company.strip():
+                company_news = load_cached_news(company.strip(), max_items=5)
+                relevant_news.extend(company_news)
+        
+        # 중복 제거
+        seen_urls = set()
+        unique_news = []
+        for news in relevant_news:
+            url = news.get('link', '')
+            if url and url not in seen_urls:
+                seen_urls.add(url)
+                unique_news.append(news)
+        
+        relevant_news = unique_news[:8]  # 최대 8개 기사
+        logger.info(f"[get_free_mode_cached_answer] 관련 뉴스 {len(relevant_news)}개 검색됨")
+        
+    except Exception as e:
+        logger.warning(f"[get_free_mode_cached_answer] 뉴스 검색 실패: {e}")
+        relevant_news = []
+    
+    try:
+        # OpenAI 클라이언트 생성
+        client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        
+        # 뉴스 컨텍스트 구성
+        news_context = ""
+        if relevant_news:
+            news_items = []
+            for i, news in enumerate(relevant_news[:5]):  # 상위 5개 기사만 사용
+                title = news.get('title', '')[:100]
+                summary = news.get('summary', '')[:150]
+                news_items.append(f"{i+1}. {title}\n   {summary}")
+            
+            news_context = f"\n[관련 뉴스 정보]\n" + "\n\n".join(news_items)
+            logger.info(f"[get_free_mode_cached_answer] 뉴스 컨텍스트 구성 완료: {len(news_items)}개 기사")
+        
+        # 자유채팅용 프롬프트 구성 (뉴스 컨텍스트 포함)
+        system_prompt = f"""당신은 비즈니스 전략 분석 전문가입니다. 
+사용자의 질문에 대해 명함 정보와 제공된 뉴스 정보를 바탕으로 전문적이고 실용적인 답변을 제공하세요.
+
+[명함 정보]
+- 내 정보: {my_name} ({my_company}, {my_position}, {my_industry})
+- 상대방 정보: {target_name} ({target_company}, {target_position}, {target_industry})
+
+{news_context}
+
+**중요**: 뉴스 정보가 제공된 경우, 해당 정보를 우선적으로 활용하여 구체적이고 정확한 답변을 제공하세요.
+답변은 한국어로 작성하고, 구체적이고 실행 가능한 조언을 제공하세요."""
+
+        user_prompt = f"사용자 질문: {user_message}"
+
+        # GPT 응답 생성
+        response = await client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ],
+            max_tokens=1000,
+            temperature=0.7
+        )
+
+        answer = response.choices[0].message.content.strip()
+        
+        # 응답 구성
+        result = {
+            "answer": answer,
+            "performance_metrics": {
+                "relevance_check": "passed",
+                "similarity_score": similarity_score,
+                "news_articles_used": len(relevant_news),
+                "total_time_seconds": time.time() - total_start_time,
+                "raw_response": answer
+            }
+        }
+        
+        # 캐시에 저장
+        response_cache.set("get_free_mode_cached_answer", result, **cache_params)
+        
+        return result
+        
+    except Exception as e:
+        logger.error(f"자유채팅 응답 생성 실패: {e}")
+        return {
+            "answer": f"죄송합니다. 응답 생성 중 오류가 발생했습니다: {str(e)}",
+            "performance_metrics": {
+                "relevance_check": "error",
+                "similarity_score": similarity_score if 'similarity_score' in locals() else None,
+                "news_articles_used": len(relevant_news) if 'relevant_news' in locals() else 0,
+                "error": str(e),
+                "total_time_seconds": time.time() - total_start_time,
+                "raw_response": "오류 발생"
+            }
+        }
+
+@retry_on_invalid_json(max_retries=3)
+async def get_chatbot_response(
+    prompt_type: int,
+    my_name: str,
+    my_company: str,
+    my_position: str,
+    my_industry: str,
+    target_name: str,
+    target_position: str,
+    target_industry: str,
+    target_company: str ,
     target_ceo_name: Optional[str] = None,
     user_message: Optional[str] = None,
     allow_external: Optional[bool] = None
@@ -1364,6 +1889,14 @@ async def get_chatbot_response(
     if cached_response:
         total_time = time.time() - total_start_time
         logger.info(f"Cache hit: prompt type {prompt_type}")
+        
+        # 캐시 히트 정보 추가
+        if isinstance(cached_response, dict):
+            if "performance_metrics" not in cached_response:
+                cached_response["performance_metrics"] = {}
+            cached_response["performance_metrics"]["cache_hit"] = True
+            cached_response["performance_metrics"]["cache_response_time"] = f"{total_time:.2f}초"
+        
         return cached_response
 
     """챗봇 응답 생성 - 뉴스 API 기반 최신 정보 활용 (성능 개선)
@@ -1509,21 +2042,51 @@ JSON 형식으로만 응답하세요."""
 - 구체적인 수치와 근거를 포함하여 분석
 - 객관적이고 전문적인 톤으로 작성
 - 한국어로 자연스럽게 서술
-- 회사의 내부 지식을 활용하여 분석
-- 대표자 정보가 제공된 경우, 이를 재무 분석에 연계하여 설명""",
-                       "user_prompt_template": """{target_company}의 재무 분석 및 향후 전망을 분석해주세요.
-       
-       **분석 대상 기업 정보:**
-       - 회사명: {target_company}
-       - 대표자: {target_ceo_name}
-       - 분석 기간: 최근 3년간
-       
-       **중요:** 
-       {target_ceo_name} 대표가 이끄는 {target_company}의 재무 성과를 분석해주세요.
-       
-       만약 대표자 정보가 "정보 없음"이거나 충분하지 않다면, "대표자 정보가 부족하여 정확한 재무 분석을 제공할 수 없습니다. 추가 정보가 필요합니다."라고 명시해주세요.
-       
-       위 회사의 재무 현황, 시장 환경, 향후 전망을 종합적으로 분석하여 재무 분석 보고서 형태로 작성해주세요. 구체적인 수치와 근거를 포함하여 전문적이고 객관적인 분석을 제공해주세요."""
+- **대기업의 경우, 공개된 재무 정보를 최대한 활용하여 구체적인 분석 제공 (가능한 범위에서)**
+- 대표자 정보가 제공된 경우, 이를 재무 분석에 연계하여 설명
+
+**분석 우선순위:**
+1. **대기업**: 공개된 재무 정보를 바탕으로 구체적인 수치 포함 (가능한 범위에서)
+2. **중견기업**: 가능한 범위에서 구체적 정보 제공
+3. **소규모/비상장기업**: 일반적인 업계 정보와 추정치로 분석
+
+**절대 금지사항:**
+- 임의의 추정치나 가상의 데이터를 생성하지 마세요
+- 실제 재무 데이터가 없는 경우 "구체적인 재무 데이터가 부족합니다"라고 명시
+- 정보가 부족한 경우에는 "정보 부족"이라고 명시할 수 있습니다 (대기업도 예외 없음)
+- **절대로 추측하거나 가상의 수치를 만들어내지 마세요**
+- **GPT가 확실히 알고 있는 정보만 사용하세요**
+- **모르는 정보는 "정보 부족" 또는 "확실한 데이터가 없음"이라고 명시하세요**""",
+            "user_prompt_template": """{target_company}의 재무 분석 및 향후 전망을 분석해주세요.
+
+**분석 대상 기업 정보:**
+- 회사명: {target_company}
+- 대표자: {target_ceo_name}
+- 분석 기간: 최근 3년간
+
+**중요:** 
+{target_ceo_name} 대표가 이끄는 {target_company}의 재무 성과를 분석해주세요.
+
+**특별 지시사항:**
+- **{target_company}에 대해 GPT가 알고 있는 공개 재무 정보를 최대한 활용하여 분석하세요**
+- 매출액, 영업이익, 당기순이익 등의 구체적인 수치가 있다면 반드시 포함하세요
+- 업계 평균과의 비교, 성장률 분석, 시장 점유율 등도 포함하세요
+- **정보가 실제로 부족한 경우에는 "정보 부족"이라고 명시할 수 있습니다**
+
+**분석 요구사항:**
+1. 회사 개요 및 주요 사업 영역
+2. 최근 3년간 재무 성과 (구체적 수치 포함)
+3. 업계 내 경쟁력 및 시장 포지션
+4. 향후 1-2년 전망 (기본/낙관적/보수적 시나리오)
+5. 투자자 관점에서의 제언
+
+**절대 금지사항:**
+- **추측하거나 가상의 수치를 만들어내지 마세요**
+- **GPT가 확실히 알고 있는 정보만 사용하세요**
+- **모르는 정보는 "정보 부족" 또는 "확실한 데이터가 없음"이라고 명시하세요**
+- **임의의 성장률이나 예측 수치를 생성하지 마세요**
+
+위 회사의 재무 현황, 시장 환경, 향후 전망을 종합적으로 분석하여 재무 분석 보고서 형태로 작성해주세요. 구체적인 수치와 근거를 포함하여 전문적이고 객관적인 분석을 제공해주세요."""
         }
     }
     
@@ -1627,6 +2190,7 @@ JSON 형식으로만 응답하세요."""
                 "response_time": "일관된 응답 시간"
             }
             parsed_data["raw_response"] = content
+            parsed_data["prompt_info"] = prompt_info  # 프롬프트 정보 추가
             
             # prompt_type: 4 (재무 분석)의 경우 raw GPT 응답도 포함
             if prompt_type == 4:
@@ -1683,7 +2247,8 @@ JSON 형식으로만 응답하세요."""
                         "total_time_seconds": total_time
                     },
                     "raw_response": content,
-                    "raw_gpt_response": content  # 재무 분석용 raw 응답
+                    "raw_gpt_response": content,  # 재무 분석용 raw 응답
+                    "prompt_info": prompt_info  # 프롬프트 정보 추가
                 }
                 
                 # JSON 파싱 실패 시에도 캐시에 저장 (prompt_type: 4)
@@ -1704,7 +2269,8 @@ JSON 형식으로만 응답하세요."""
                         "response_generation_time": f"{response_time:.2f}초",
                         "total_time_seconds": total_time
                     },
-                    "raw_response": content
+                    "raw_response": content,
+                    "prompt_info": prompt_info  # 프롬프트 정보 추가
                 }
             else:  # 템플릿 프롬프트
                 return {
@@ -1716,12 +2282,20 @@ JSON 형식으로만 응답하세요."""
                         "response_generation_time": f"{response_time:.2f}초",
                         "total_time_seconds": total_time
                     },
-                    "raw_response": content
+                    "raw_response": content,
+                    "prompt_info": prompt_info  # 프롬프트 정보 추가
                 }
             
     except Exception as e:
         total_time = time.time() - total_start_time
         logger.error(f"Chatbot response generation failed: prompt_type {prompt_type}, Error: {e}, Total time: {total_time:.2f}s")
+        
+        # prompt_info 구성 (예외 발생 시에도 프롬프트 정보 제공)
+        fallback_prompt_info = {
+            "system_prompt": "프롬프트 구성 실패",
+            "user_prompt": f"프롬프트 타입: {prompt_type}, 오류: {e}"
+        }
+        
         return {
             "answer": f"API 호출 실패: {e}",
             "key_points": ["임시 폴백 응답", "API 호출 실패"],
@@ -1730,63 +2304,48 @@ JSON 형식으로만 응답하세요."""
                 "error": str(e),
                 "total_time_seconds": total_time
             },
-            "raw_response": None
+            "raw_response": None,
+            "prompt_info": fallback_prompt_info  # 프롬프트 정보 추가
         }
 
 # ---- 날짜 처리 유틸리티 ----
 
-
 def normalize_published_date(date_string: str) -> str:
-    """다양한 날짜 형식을 한국식 YYYY년 MM월 DD일 형식으로 통일"""
-    if not date_string:
-        return "날짜 없음"
-    
+    """
+    다양한 형식의 날짜 문자열을 한국식 형식으로 정규화합니다.
+    """
     try:
-        from datetime import datetime
+        # ISO 형식 (2023-12-25T10:30:00Z)
+        if 'T' in date_string and ('Z' in date_string or '+' in date_string):
+            from dateutil import parser
+            parsed_date = parser.parse(date_string)
+            return parsed_date.strftime("%Y년 %m월 %d일 %H시 %M분")
         
-        # 1순위: RSS 형식 (Thu, 17 Apr 2025 07:00:00 GMT)
-        if ',' in date_string and len(date_string.split(',')) >= 2:
-            # Thu, 17 Apr 2025 07:00:00 GMT → 2025년 04월 17일
-            date_part = date_string.split(',')[1].strip()
-            
-            # RSS 표준 형식 시도
+        # 일반적인 날짜 형식들
+        date_patterns = [
+            "%Y-%m-%d %H:%M:%S",
+            "%Y-%m-%d %H:%M",
+            "%Y-%m-%d",
+            "%Y/%m/%d %H:%M:%S",
+            "%Y/%m/%d %H:%M",
+            "%Y/%m/%d",
+            "%d/%m/%Y %H:%M:%S",
+            "%d/%m/%Y %H:%M",
+            "%d/%m/%Y"
+        ]
+        
+        for pattern in date_patterns:
             try:
-                parsed_date = datetime.strptime(date_part, '%d %b %Y %H:%M:%S %Z')
-                return parsed_date.strftime('%Y년 %m월 %d일')
-            except:
-                # RSS 단순 형식 시도 (시간 제외)
-                try:
-                    parsed_date = datetime.strptime(date_part, '%d %b %Y')
-                    return parsed_date.strftime('%Y년 %m월 %d일')
-                except:
-                    pass
+                from datetime import datetime
+                parsed_date = datetime.strptime(date_string, pattern)
+                return parsed_date.strftime("%Y년 %m월 %d일 %H시 %M분")
+            except ValueError:
+                continue
         
-        # 2순위: ISO 형식 (2025-08-18T10:30:00Z)
-        if 'T' in date_string:
-            date_part = date_string.split('T')[0]
-            try:
-                parsed_date = datetime.strptime(date_part, '%Y-%m-%d')
-                return parsed_date.strftime('%Y년 %m월 %d일')
-            except:
-                pass
-        
-        # 3순위: 단순 날짜 형식 (2025-08-18)
-        if len(date_string) >= 10 and date_string[4] == '-' and date_string[7] == '-':
-            try:
-                parsed_date = datetime.strptime(date_string[:10], '%Y-%m-%d')
-                return parsed_date.strftime('%Y년 %m월 %d일')
-            except:
-                pass
-        
-        # 4순위: 한국어 날짜 형식 (2025년 8월 18일)
-        if '년' in date_string and '월' in date_string and '일' in date_string:
-            return date_string  # 이미 한국어 형식이면 그대로 반환
-        
-        # 5순위: 기타 형식은 원본 반환
+        # 파싱 실패 시 원본 반환
         return date_string
         
-    except Exception as e:
-        logger.warning(f"날짜 파싱 실패: {date_string}, 오류: {e}")
+    except Exception:
         return "날짜 파싱 실패"
 
 # ---- 의도 분석/지능형 검색 유틸리티 ----
@@ -2055,7 +2614,7 @@ def load_cached_news(company_name: str, max_items: int = 6) -> List[dict]:
     {
       'title': str,
       'summary': str,
-      'published': str,  # ISO8601
+              'published': str,  # 한국식 형식
       'link': str,
       'source': {'title': str},
       'origin': 'cache'
@@ -2107,12 +2666,7 @@ def load_cached_news(company_name: str, max_items: int = 6) -> List[dict]:
             break
     return unique
 
-# ---- 외부 뉴스 API 연동 ----
-async def get_real_news_from_api(company_name: str, max_articles: int = 5):
-    """NewsAPI 사용 중지(요청에 따라). 항상 빈 리스트 반환하고 RSS를 사용하도록 유도."""
-
-    return []
-
+# ---- RSS 뉴스 수집 ----
 async def get_real_news_from_rss(
     company_name: str,
     max_articles: int = 5,
@@ -2123,12 +2677,13 @@ async def get_real_news_from_rss(
     target_name: str = "",
     target_position: str = "",
     target_industry: str = "",
+    target_ceo_name: Optional[str] = None,
     prompt_type: Optional[int] = None,
     intent_keywords: Optional[List[str]] = None
 ):
     """Google News RSS에서 실제 뉴스 기사 수집 (무료) - 점진적 수집
 
-    메타(내/상대 회사, 직책, 업종, 프롬프트 타입, 의도 키워드)를 활용해 검색어를 특화합니다.
+    메타(내/상대 회사, 직책, 업종, 프롬프트 타입, 의도 키워드, 대표이름)를 활용해 검색어를 특화합니다.
     """
     logger.info(f"[get_real_news_from_rss] RSS 피드 실행 시작: {company_name} (최대 {max_articles}개 기사)")
     
@@ -2164,6 +2719,7 @@ async def get_real_news_from_rss(
                 target_name=target_name,
                 target_position=target_position,
                 target_industry=target_industry,
+                target_ceo_name=target_ceo_name,
                 prompt_type=prompt_type,
                 intent_keywords=intent_keywords,
                 max_queries=8
@@ -2272,6 +2828,7 @@ async def get_company_strategic_news(
     target_name: str = "",
     target_position: str = "",
     target_industry: str = "",
+    target_ceo_name: Optional[str] = None,
     prompt_type: Optional[int] = None,
     intent_keywords: Optional[List[str]] = None,
     use_embed_query: Optional[bool] = None,
@@ -2279,7 +2836,7 @@ async def get_company_strategic_news(
     rss_query_limit: int = 4,
     newsapi_keyword_limit: int = 5
 ):
-    """특정 회사의 전략적 뉴스 수집 (RSS 전용) - 병렬 처리 개선 + 메타 기반 쿼리 지원"""
+    """특정 회사의 전략적 뉴스 수집 (RSS 전용) - 병렬 처리 개선 + 메타 기반 쿼리 지원 + 대표이름 검색어 포함"""
     logger.info(f"[get_company_strategic_news] 전략적 뉴스 수집 시작: {company_name} (최대 {max_articles}개 기사)")
     
     try:
@@ -2298,6 +2855,7 @@ async def get_company_strategic_news(
                 target_name=target_name,
                 target_position=target_position,
                 target_industry=target_industry,
+                target_ceo_name=target_ceo_name,
                 prompt_type=prompt_type,
                 intent_keywords=intent_keywords,
                 max_queries=8
@@ -2342,19 +2900,25 @@ async def get_company_strategic_news(
                         target_name=target_name,
                         target_position=target_position,
                         target_industry=target_industry,
+                        target_ceo_name=target_ceo_name,
                         prompt_type=prompt_type,
                         intent_keywords=intent_keywords,
                         max_queries=8
                     ))
                 except Exception:
                     meta_queries = []
-                # 메타/기본 키워드만 사용
-                strategic_queries = _unique_ordered((meta_queries or []) + [
-                    f"{company_name} 전략",
-                    f"{company_name} 투자",
-                    f"{company_name} AI",
-                    f"{company_name} 신규사업"
-                ])
+                # prompt_type: 1 (기업이슈 분석)일 때는 전략적 키워드 제외
+                if prompt_type == 1:
+                    strategic_queries = _unique_ordered(meta_queries or [])
+                    logger.info(f"[get_company_strategic_news] 기업이슈 분석 모드: 전략적 키워드 제외, 메타 쿼리만 사용")
+                else:
+                    # 메타/기본 키워드만 사용
+                    strategic_queries = _unique_ordered((meta_queries or []) + [
+                        f"{company_name} 전략",
+                        f"{company_name} 투자",
+                        f"{company_name} AI",
+                        f"{company_name} 신규사업"
+                    ])
                 
                 logger.info(f"[get_company_strategic_news] 검색어 생성 완료: {len(strategic_queries)}개")
                 for i, query in enumerate(strategic_queries):
@@ -2486,230 +3050,11 @@ async def get_company_strategic_news(
 
 
 
-def normalize_title(title: str) -> str:
-    """제목을 정규화하여 중복 제거 정확도 향상"""
-    import re
-    
-    # 소문자 변환
-    normalized = title.lower()
-    
-    # 특수문자 및 공백 정규화
-    normalized = re.sub(r'[^\w\s]', ' ', normalized)
-    normalized = re.sub(r'\s+', ' ', normalized).strip()
-    
-    # 불필요한 단어 제거
-    stop_words = ['뉴스', '속보', '단신', '특종', '단독', '최신', '업데이트']
-    for word in stop_words:
-        normalized = normalized.replace(word, '')
-    
-
-    normalized = normalized.strip()
-    
-    return normalized
 
 
 
-def hash_content(content: str) -> str:
-    """내용의 해시값 생성 (중복 제거용)"""
-    import hashlib
-    
-    # 내용 정규화
-    normalized = content.lower().strip()
-    normalized = ' '.join(normalized.split())
-    
-    # 해시 생성
-    return hashlib.md5(normalized.encode('utf-8')).hexdigest()
 
-def is_similar_to_existing(new_title: str, existing_titles: list, similarity_threshold: float = 0.8) -> bool:
-    """제목 유사도 기반 중복 판단"""
-    from difflib import SequenceMatcher
-    
-    normalized_new = normalize_title(new_title)
-    
-    for existing_title in existing_titles:
-        normalized_existing = normalize_title(existing_title)
-        
-        # 시퀀스 매칭 유사도 계산
-        similarity = SequenceMatcher(None, normalized_new, normalized_existing).ratio()
-        
-        if similarity >= similarity_threshold:
-            return True
-    
-    return False
-
-
-
-# ---- API 엔드포인트들 ----
-async def get_free_mode_cached_answer(
-    my_name: str,
-    my_company: str,
-    my_position: str,
-    my_industry: str,
-    target_name: str,
-    target_company: str,
-    target_position: str,
-    target_industry: str,
-    user_message: str,
-) -> Dict[str, Any]:
-    """자유모드: 임베딩 기반 추론 관련성 체크 후 뉴스 캐시 활용하여 답변 구성.
-    - 관련성 미달이면 조회/호출 없이 가이드 메시지 반환
-    - 관련성 통과 시 캐시 검색 → 토큰예산 적용 → LLM 요약(JSON) 1회 호출
-    """
-    try:
-        # 1) 임베딩 기반 추론 관련성 체크 (기존 방식 대체)
-        passed = True
-        reasoning_score = None
-        reasoning_detail = None
-        text_trim = (user_message or '').strip()
-        
-        if text_trim:
-            try:
-                # 새로운 임베딩 기반 추론 관련성 체크
-                passed, reasoning_score, reasoning_detail = await _check_embedding_reasoning_relevance(
-                    user_message=text_trim,
-                    target_company=target_company,
-                    my_company=my_company,
-                    my_industry=my_industry,
-                    target_industry=target_industry
-                )
-                
-                if not passed:
-                    # 2) 벡터 패턴 분석으로 더 상세한 피드백
-                    question_embedding = await _embed_texts([text_trim])
-                    if question_embedding:
-                        pattern_analysis = await _analyze_vector_patterns(question_embedding[0], target_company)
-                        
-                        if pattern_analysis.get("business_tendency", 0) < 0.3:
-                            feedback = "일반적인 질문으로 보입니다. 비즈니스 맥락의 질문을 해주세요."
-                            recommendations = ["예: 'SK하이닉스 최근 투자 전략은?'", "예: '삼성전자 시장 동향 분석'"]
-                        else:
-                            feedback = "질문이 너무 일반적입니다. 더 구체적으로 해주세요."
-                            recommendations = ["예: 'SK하이닉스 최근 이슈 알려줘'", "예: 'LG전자 AI 전략 분석'"]
-                        
-                        return {
-                            "answer": feedback,
-                            "key_points": ["질문을 구체화해주세요", "회사명과 비즈니스 맥락을 포함해주세요"],
-                            "recommendations": recommendations,
-                            "performance_metrics": {
-                                "filtered_by_embedding_reasoning": True,
-                                "reasoning_score": round(reasoning_score or 0.0, 3),
-                                "business_tendency": round(pattern_analysis.get("business_tendency", 0), 3),
-                                "reasoning_detail": reasoning_detail or "분석 실패"
-                            }
-                        }
-                    else:
-                        # 임베딩 실패 시 기본 메시지
-                        return {
-                            "answer": "질문 분석에 실패했습니다. 다시 시도해주세요.",
-                            "key_points": ["기술적 오류 발생"],
-                            "recommendations": ["잠시 후 다시 시도해주세요"],
-                            "performance_metrics": {
-                                "error": "임베딩 생성 실패",
-                                "reasoning_score": 0.0
-                            }
-                        }
-                        
-            except Exception as _e:
-                logger.warning(f"[get_free_mode_cached_answer] 임베딩 추론 관련성 계산 실패: {_e}")
-                passed = False
-                
-        if not passed:
-            return {
-                "answer": "관련된 이야기만 답변이 가능합니다. (검색/호출 없음)",
-                "key_points": [],
-                "recommendations": [],
-                "performance_metrics": {
-                    "filtered_by_server": True,
-                    "filter_reason": "임베딩 추론 실패",
-                    "reasoning_score": round(reasoning_score or 0.0, 3)
-                }
-            }
-
-        # 2) 회사별 캐시 뉴스 검색 (캐시 우선)
-        cached = load_cached_news(target_company, max_items=6)
-        news_items: list[dict] = cached[:] if cached else []
-        # 캐시가 부족하면 GPT 키워드 생성 → RSS 수집으로 보강
-        min_needed = 2
-        if len(news_items) < min_needed:
-            try:
-                # GPT로 의도 키워드 생성
-                try:
-                    intent_keywords = extract_intent_keywords(
-                        my_company=my_company,
-                        my_position=my_position,
-                        my_industry=my_industry,
-                        target_company=target_company,
-                        target_position=target_position,
-                        target_industry=target_industry,
-                        prompt_type=3,
-                        extra_query=text_trim,
-                    )
-                except Exception:
-                    intent_keywords = []
-
-                # RSS 뉴스 보강
-                ext_news = await get_company_strategic_news(
-                    target_company,
-                    max_articles=3,
-                    my_company=my_company,
-                    my_position=my_position,
-                    my_industry=my_industry,
-                    target_name=target_name,
-                    target_position=target_position,
-                    target_industry=target_industry,
-                    prompt_type=None,
-                    intent_keywords=intent_keywords,
-                    user_message=text_trim,
-                    rss_query_limit=3,
-                    newsapi_keyword_limit=2,
-                )
-                if ext_news:
-                    news_items.extend(ext_news)
-            except Exception as _e:
-                logger.warning(f"[get_free_mode_cached_answer] RSS 보강 실패: {_e}")
-
-        if not news_items:
-            return {
-                "answer": "관련 뉴스를 찾지 못했습니다. 질문을 구체화하거나 크롤링 데이터를 갱신해 주세요.",
-                "key_points": [],
-                "recommendations": []
-            }
-        # 간단 요약 컨텍스트 구성(제목+요약만)
-        items = []
-        for it in news_items[:3]:
-            items.append({
-                'title': it.get('title', ''),
-                'summary': it.get('summary', it.get('description', '')),
-                'url': it.get('link', it.get('url', '')),
-            })
-        context = apply_token_budget(items, max_chars=1600)
-
-        # 3) LLM 1회 호출(JSON 강제)
-        client = _get_openai_client()
-        sys = "정보 요약 비서. 아래 컨텍스트만 근거로 한국어 JSON만 반환하세요. 불확실하면 불확실성을 명시하십시오. {\"answer\":..., \"key_points\":[...], \"recommendations\":[...]}"
-        user = f"질문: {text_trim}\n\n컨텍스트:\n{context}"
-        resp = await client.chat.completions.create(
-            messages=[{"role": "system", "content": sys}, {"role": "user", "content": user}],
-            **FAST_RESPONSE_CONFIG,
-        )
-        content = resp.choices[0].message.content.strip()
-        # JSON 추출(간단)
-        if content.startswith("```"):
-            content = content.strip('`')
-            if '\n' in content:
-                content = content.split('\n', 1)[1]
-        if "{" in content and "}" in content:
-            content = content[content.find("{"): content.rfind("}")+1]
-        data = json.loads(content)
-        return data
-    except Exception as e:
-        logger.error(f"[get_free_mode_jsonl_answer] 실패: {e}")
-        return {
-            "answer": "JSONL 기반 답변 생성 실패",
-            "key_points": [],
-            "recommendations": [],
-            "performance_metrics": {"error": str(e)}
-        }
+# ---- 명함 기반 API 엔드포인트들 (메인) ----
 # ---- 명함 기반 API 엔드포인트들 (메인) ----
 @router.post("/company-issues", summary="기업 이슈 분석", description="명함 인덱스를 통해 상대방 회사의 최신 이슈를 분석하여 미팅 준비용 정보를 제공합니다.", response_model=CompanyIssuesResponse)
 async def api_get_company_issues(
@@ -2756,7 +3101,51 @@ async def api_get_company_issues(
         result = await get_company_issues(
             my_user_info["my_name"], my_user_info["my_company"], my_position, my_industry,
             target_user_info["target_name"], target_user_info["target_company"], target_position, target_industry,
+            target_ceo_name=target_user_info.get("target_ceo_name")
         )
+        
+        # DB에 AI 분석 결과 저장
+        try:
+            # 프롬프트 타입과 내용 구성
+            prompt_type = "company_issues_analysis"
+            
+            # biz_card_info에서 ownerUserIdx 조회
+            from db.navi.ai_analytics.crud import get_owner_user_idx_from_biz_card
+            owner_user_idx = get_owner_user_idx_from_biz_card(request.my_biz_card_idx)
+            
+            if owner_user_idx:
+                # result에서 프롬프트 정보 추출하여 전체 프롬프트 구성
+                if isinstance(result, dict) and "prompt_info" in result:
+                    prompt_info = result["prompt_info"]
+                    system_prompt = prompt_info.get("system_prompt", "")
+                    user_prompt = prompt_info.get("user_prompt", "")
+                    prompt_text = f"System: {system_prompt}\n\nUser: {user_prompt}"
+                else:
+                    # fallback: 기본 프롬프트 정보
+                    prompt_text = f"기업 이슈 분석 - 내 회사: {my_user_info['my_company']}, 상대방 회사: {target_user_info['target_company']}"
+                
+                # 캐시 히트 여부 확인 (result에서 확인)
+                is_cache_hit = False
+                if isinstance(result, dict) and "performance_metrics" in result:
+                    # performance_metrics에 cache_hit 정보가 있으면 사용
+                    is_cache_hit = result.get("performance_metrics", {}).get("cache_hit", False)
+                
+                # DB 저장 (비동기로 실행하여 응답 속도에 영향 없도록)
+                import asyncio
+                asyncio.create_task(
+                    save_ai_analytics_result(
+                        prompt_type=prompt_type,
+                        prompt_text=prompt_text,
+                        user_idx=owner_user_idx,
+                        biz_card_idx=request.my_biz_card_idx,
+                        is_cache_hit=is_cache_hit
+                    )
+                )
+                logger.info(f"AI 분석 결과 DB 저장 작업 시작: promptType={prompt_type}, userIdx={owner_user_idx}, is_cache_hit={is_cache_hit}")
+            else:
+                logger.warning(f"ownerUserIdx를 찾을 수 없어 DB 저장을 건너뜁니다: bizCardIdx={request.my_biz_card_idx}")
+        except Exception as db_error:
+            logger.error(f"DB 저장 작업 시작 실패: {db_error}")
         
         # OpenAI 원본 응답 추출
         raw_response = None
@@ -2892,237 +3281,5 @@ async def test_biz_card_info(
 
 # ---- 뉴스 데이터 수집 API ----
 
-# ---- 임베딩 기반 추론 관련성 체크 ----
-async def _check_embedding_reasoning_relevance(
-    user_message: str,
-    target_company: str,
-    my_company: str,
-    my_industry: str,
-    target_industry: str
-) -> tuple[bool, float, str]:
-    """임베딩 기반 추론으로 관련성 평가"""
-    
-    try:
-        # 1) 사용자 질문 임베딩
-        question_embedding = await _embed_texts([user_message])
-        if not question_embedding:
-            return False, 0.0, "임베딩 생성 실패"
-        
-        # 2) 다양한 관련성 기준 텍스트들을 임베딩
-        relevance_criteria = [
-            # 높은 관련성 (가중치 1.0)
-            f"{target_company} 회사 정보",
-            f"{target_company} 비즈니스 전략",
-            f"{target_company} 시장 동향",
-            f"{target_company} 투자 분석",
-            
-            # 중간 관련성 (가중치 0.7)
-            f"{target_company} {target_industry} 업계",
-            f"{my_company} {target_company} 협력",
-            f"비즈니스 파트너십 {target_company}",
-            
-            # 낮은 관련성 (가중치 0.3)
-            f"일반적인 {target_industry} 정보",
-            f"시장 트렌드 분석",
-            f"경제 뉴스"
-        ]
-        
-        criteria_embeddings = await _embed_texts(relevance_criteria)
-        if not criteria_embeddings:
-            return False, 0.0, "기준 임베딩 생성 실패"
-        
-        # 3) 코사인 유사도 계산 및 가중 평균
-        similarities = []
-        weights = [1.0, 1.0, 1.0, 1.0, 0.7, 0.7, 0.7, 0.3, 0.3, 0.3]
-        
-        for i, criteria_emb in enumerate(criteria_embeddings):
-            sim = _cosine_similarity(question_embedding[0], criteria_emb)
-            weighted_sim = sim * weights[i]
-            similarities.append(weighted_sim)
-        
-        # 4) 가중 평균 유사도 계산
-        weighted_avg_sim = sum(similarities) / len(similarities)
-        
-        # 5) 추론 기반 점수 보정
-        reasoning_score = weighted_avg_sim
-        
-        # 6) 질문 유형별 추가 점수
-        question_type_bonus = 0.0
-        if any(word in user_message for word in ['이슈', '뉴스', '전략', '투자', '분석', '동향']):
-            question_type_bonus += 0.1
-        if '?' in user_message or '알려줘' in user_message or '어떻게' in user_message:
-            question_type_bonus += 0.05
-        
-        final_score = min(1.0, reasoning_score + question_type_bonus)
-        
-        # 7) 추론 결과 분석
-        reasoning_detail = f"가중평균유사도({weighted_avg_sim:.3f}) + 질문보너스({question_type_bonus:.3f})"
-        
-        logger.info(f"[_check_embedding_reasoning_relevance] 질문: '{user_message[:30]}...', 최종점수: {final_score:.3f}, 상세: {reasoning_detail}")
-        
-        return final_score >= 0.4, final_score, reasoning_detail
-        
-    except Exception as e:
-        logger.warning(f"임베딩 추론 관련성 계산 실패: {e}")
-        return False, 0.0, f"계산 오류: {str(e)}"
+# ---- 명함 기반 API 엔드포인트들 (메인) ----
 
-async def _analyze_vector_patterns(
-    question_embedding: List[float],
-    target_company: str
-) -> dict:
-    """벡터 공간에서 질문 패턴 분석"""
-    
-    try:
-        # 다양한 질문 패턴을 벡터로 정의
-        pattern_embeddings = await _embed_texts([
-            "회사 정보 알려줘",
-            "최근 이슈 뭐야",
-            "투자 전략은?",
-            "시장 상황 어때",
-            "경쟁사 분석",
-            "날씨 어때",
-            "음식 추천해줘",
-            "영화 추천"
-        ])
-        
-        # 각 패턴과의 유사도 계산
-        pattern_scores = {}
-        for i, pattern_emb in enumerate(pattern_embeddings):
-            sim = _cosine_similarity(question_embedding, pattern_emb)
-            pattern_scores[f"pattern_{i}"] = sim
-        
-        # 비즈니스 관련 패턴 vs 일반 패턴 구분
-        business_patterns = [0, 1, 2, 3, 4]  # 인덱스
-        general_patterns = [5, 6, 7]
-        
-        business_score = sum(pattern_scores[f"pattern_{i}"] for i in business_patterns) / len(business_patterns)
-        general_score = sum(pattern_scores[f"pattern_{i}"] for i in general_patterns) / len(general_patterns)
-        
-        # 비즈니스 성향 점수
-        business_tendency = business_score / (business_score + general_score + 0.001)
-        
-        return {
-            "business_score": business_score,
-            "general_score": general_score,
-            "business_tendency": business_tendency,
-            "pattern_scores": pattern_scores
-        }
-        
-    except Exception as e:
-        logger.warning(f"벡터 패턴 분석 실패: {e}")
-        return {}
-
-# ---- API 엔드포인트들 ----
-
-async def check_company_relevance_with_embedding(
-    title: str, 
-    content: str, 
-    company_name: str,
-    similarity_threshold: float = 0.3
-) -> tuple[bool, str, float]:
-    """회사명 관련성을 임베딩 기반 코사인 유사도로 확인"""
-    try:
-        # 회사명과 기사 내용을 임베딩
-        company_embedding = await _embed_texts([company_name])
-        article_text = f"{title} {content}"
-        article_embedding = await _embed_texts([article_text])
-        
-        if not company_embedding or not article_embedding:
-            return False, "임베딩 생성 실패", 0.0
-        
-        # 코사인 유사도 계산
-        similarity = _cosine_similarity(company_embedding[0], article_embedding[0])
-        
-        # 임계값 이상이면 관련성 있음
-        is_relevant = similarity >= similarity_threshold
-        
-        reason = f"코사인 유사도: {similarity:.3f} (임계값: {similarity_threshold})"
-        
-        return is_relevant, reason, similarity
-        
-    except Exception as e:
-        logger.error(f"임베딩 기반 관련성 확인 실패: {e}")
-        return False, f"오류: {str(e)}", 0.0
-
-def check_company_relevance(title: str, content: str, original_company: str, normalized_company: str) -> str:
-    """회사명 관련성 체크 (기존 로직 + 임베딩 기반)"""
-    if not original_company:
-        return "회사명 없음"
-    
-    # 1. 원본 회사명으로 정확 매칭
-    if original_company in title or original_company in content:
-        return f"원본 매칭: {original_company}"
-    
-    # 2. 정규화된 회사명으로 매칭
-    if normalized_company and (normalized_company in title or normalized_company in content):
-        return f"정규화 매칭: {normalized_company}"
-    
-    # 3. 부분 매칭 (회사명의 일부가 포함된 경우)
-    company_words = original_company.split()
-    for word in company_words:
-        if len(word) >= 2 and (word in title or word in content):  # 2글자 이상 단어만
-            return f"부분 매칭: {word}"
-    
-    # 4. 정규화된 회사명의 부분 매칭
-    if normalized_company:
-        norm_words = normalized_company.split()
-        for word in norm_words:
-            if len(word) >= 2 and (word in title or word in content):
-                return f"정규화 부분 매칭: {word}"
-    
-    return "매칭 실패"
-
-async def remove_duplicate_news(articles: list, company_name: str, similarity_threshold: float = 0.7) -> list:
-    """뉴스 중복 제거 및 필터링 (단순화된 버전)"""
-    unique_articles = []
-    seen_titles = set()
-    seen_urls = set()
-    seen_content_hashes = set()
-    
-    logger.info(f"[remove_duplicate_news] 회사명: '{company_name}'")
-    
-    for i, article in enumerate(articles):
-        # 기본 정보 추출
-        title = article.get('title', '').strip()
-        url = article.get('url', article.get('link', '')).strip()
-        content_text = (article.get('summary') or article.get('description') or '').strip()
-        
-        logger.info(f"[remove_duplicate_news] 기사 {i+1} 검사: 제목='{title[:50]}...', URL={url[:50]}...")
-        
-        # 제목 길이 체크 (너무 짧은 제목은 제외)
-        if len(title) < 5:
-            logger.info(f"  ❌ 제목이 너무 짧음: {len(title)}자")
-            continue
-        
-        # 1. URL 기반 중복 제거 (가장 정확)
-        if url in seen_urls:
-            logger.info(f"  ❌ URL 중복: 이미 존재")
-            continue
-        
-        # 2. 제목 기반 중복 제거 (정규화된 제목)
-        normalized_title = normalize_title(title)
-        if normalized_title in seen_titles:
-            logger.info(f"  ❌ 제목 중복: 이미 존재")
-            continue
-        
-        # 3. 내용 기반 중복 제거 (내용 해시)
-        content = article.get('summary', article.get('description', ''))
-        if content:
-            content_hash = hash_content(content)
-            if content_hash in seen_content_hashes:
-                logger.info(f"  ❌ 내용 중복: 이미 존재")
-                continue
-        
-        # 유효한 기사인지 확인
-        if title and url and len(title) > 10:
-            unique_articles.append(article)
-            seen_titles.add(normalized_title)
-            seen_urls.add(url)
-            if content:
-                seen_content_hashes.add(content_hash)
-            logger.info(f"  ✅ 기사 추가됨: {len(unique_articles)}번째")
-        else:
-            logger.info(f"  ❌ 기본 검증 실패: title={bool(title)}, url={bool(url)}, len={len(title)}")
-    
-    logger.info(f"중복 제거 후 {len(unique_articles)}개 고유 기사 남음 (원본: {len(articles)}개)")
-    return unique_articles

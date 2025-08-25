@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-기업명 하드코딩 → RSS 수집 → BeautifulSoup로 본문 추출 → JSON 저장 (최신순)
+네이버 뉴스 검색 API → 기업명/대표명 검색 → 본문 추출 → JSON 저장 (최신순)
 - 저장 구조:
   {
     "삼성전자": {
@@ -13,50 +13,46 @@
 """
 
 import os, re, json, time, pathlib, html
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional
 import requests
-import feedparser
 from bs4 import BeautifulSoup
 from dateutil import parser as dtparser
 from urllib.parse import urlparse, quote_plus
 
 # ========= 설정 (여기만 바꾸면 됨) =========
 COMPANY = "조인글로벌"  # ← 기본 회사명 (입력 없을 때만 사용)
-# FEEDS는 COMPANY 변수에 따라 동적으로 생성됩니다
+CEO_NAME = "김민석"  # ← 대표명 (선택사항, 비어있으면 회사명만으로 검색)
 LANGUAGE = "ko"
 OUT_PATH = pathlib.Path("data/news_store.json")
 TIMEOUT = 10
-MAX_PER_FEED = 50       # 피드당 최대 수집
+MAX_PER_SEARCH = 100      # 검색당 최대 수집
 USER_AGENT = "Mozilla/5.0 (RAG-Ingest/1.0)"
+
+# 네이버 API 설정 (필수)
+NAVER_CLIENT_ID = "FazGp0qVRAZmNJL8M_w3"      # ← 네이버 개발자센터에서 발급받은 Client ID
+NAVER_CLIENT_SECRET = "jURV1n5XpD"  # ← 네이버 개발자센터에서 발급받은 Client Secret
 # =========================================
 
 OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-# 고급 키워드/별칭 로직 제거: COMPANY 문자열 그대로로만 필터링합니다.
-
-def build_keyword_feeds(company: str) -> List[str]:
-    """회사명 기반 키워드 RSS 목록 생성 (Google News)"""
+def build_search_queries(company: str, ceo_name: str = "") -> List[str]:
+    """회사명과 대표명 기반 검색 쿼리 생성"""
     company = (company or "").strip()
-    if not company:
-        return []
+    ceo_name = (ceo_name or "").strip()
     
-    # 기본 검색어
-    q = quote_plus(company)
-    feeds = [
-        f"https://news.google.com/rss/search?q={q}&hl=ko&gl=KR&ceid=KR:ko",
-    ]
+    queries = []
     
-    # 범용적인 추가 키워드 (모든 회사에 적용)
-    feeds.extend([
-        f"https://news.google.com/rss/search?q={q}+%EC%A3%BC%EA%B0%80&hl=ko&gl=KR&ceid=KR:ko",
-        f"https://news.google.com/rss/search?q={q}+%EC%8B%9C%EC%9E%A5&hl=ko&gl=KR&ceid=KR:ko",
-    ])
+    # 대표명 + 회사명 조합만 사용
+    if ceo_name and company:
+        queries.append(f"{ceo_name} {company}")
     
-    return feeds
+    return queries
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    # 한국 시간대 (UTC+9)로 현재 시간 반환
+    kst = timezone(timedelta(hours=9))
+    return datetime.now(kst).replace(microsecond=0).isoformat()
 
 def to_iso8601(dt_str: Optional[str]) -> str:
     if not dt_str:
@@ -64,13 +60,38 @@ def to_iso8601(dt_str: Optional[str]) -> str:
     try:
         dt = dtparser.parse(dt_str)
         if not dt.tzinfo:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+            # 시간대 정보가 없으면 한국 시간으로 가정
+            kst = timezone(timedelta(hours=9))
+            dt = dt.replace(tzinfo=kst)
+        else:
+            # 기존 시간대를 한국 시간으로 변환
+            kst = timezone(timedelta(hours=9))
+            dt = dt.astimezone(kst)
+        return dt.replace(microsecond=0).isoformat()
     except Exception:
         return now_iso()
 
-def date_key(iso_ts: str) -> str:
-    return iso_ts[:10]  # YYYY-MM-DD
+def format_korean_time(iso_str: str) -> str:
+    """ISO 8601 시간을 한국 시간 형식으로 변환 (YYYY-MM-DD HH:MM:SS)"""
+    try:
+        dt = datetime.fromisoformat(iso_str.replace('Z', '+00:00'))
+        if dt.tzinfo:
+            # UTC 시간을 한국 시간으로 변환
+            kst = timezone(timedelta(hours=9))
+            dt = dt.astimezone(kst)
+        # 한국 시간 형식으로 반환
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return iso_str
+
+def date_key(korean_time: str) -> str:
+    """한국 시간 형식에서 날짜 키 추출 (YYYY-MM-DD)"""
+    try:
+        # "YYYY-MM-DD HH:MM:SS" 형식에서 날짜 부분만 추출
+        return korean_time[:10]
+    except Exception:
+        # 기존 ISO 형식도 지원
+        return korean_time[:10]
 
 def load_store() -> Dict[str, Dict[str, List[Dict[str, Any]]]]:
     if OUT_PATH.exists():
@@ -84,19 +105,36 @@ def atomic_write(obj: Any):
         json.dump(obj, f, ensure_ascii=False, indent=2)
     os.replace(tmp, OUT_PATH)
 
-def parse_feed_with_requests(feed_url: str):
-    """피드를 bytes로 받아 파싱(인코딩 문제 최소화). 실패시 기본 파싱 fallback"""
+def search_naver_news(query: str, start: int = 1, display: int = 100) -> Optional[Dict[str, Any]]:
+    """네이버 뉴스 검색 API 호출"""
+    if not NAVER_CLIENT_ID or not NAVER_CLIENT_SECRET:
+        print(f"[ERROR] 네이버 API 인증 정보가 설정되지 않았습니다.")
+        print(f"NAVER_CLIENT_ID와 NAVER_CLIENT_SECRET을 설정해주세요.")
+        return None
+    
+    url = "https://openapi.naver.com/v1/search/news.json"
+    headers = {
+        "X-Naver-Client-Id": NAVER_CLIENT_ID,
+        "X-Naver-Client-Secret": NAVER_CLIENT_SECRET,
+        "User-Agent": USER_AGENT
+    }
+    params = {
+        "query": query,
+        "display": min(display, 100),  # 네이버 API 최대 100개
+        "start": start,
+        "sort": "date"  # 최신순 정렬
+    }
+    
     try:
-        r = requests.get(
-            feed_url,
-            headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml,application/xml;q=0.9,*/*;q=0.8"},
-            timeout=TIMEOUT,
-        )
-        if r.status_code == 200 and r.content:
-            return feedparser.parse(r.content)
-    except requests.RequestException:
-        pass
-    return feedparser.parse(feed_url, request_headers={"User-Agent": USER_AGENT})
+        response = requests.get(url, headers=headers, params=params, timeout=TIMEOUT)
+        if response.status_code == 200:
+            return response.json()
+        else:
+            print(f"[ERROR] 네이버 API 호출 실패: {response.status_code} - {response.text}")
+            return None
+    except Exception as e:
+        print(f"[ERROR] 네이버 API 호출 중 오류: {e}")
+        return None
 
 def exists_url(items: List[Dict[str, Any]], url: str) -> bool:
     u = (url or "").strip().lower()
@@ -313,8 +351,8 @@ def remove_title_from_content(title: str, content: str) -> str:
     if not title or not content or len(title) < 5:
         return content
     
-    # Google News RSS 특성: 제목과 내용이 거의 동일한 경우
-    if len(content) <= len(title) * 1.2:  # 내용이 제목보다 20% 이내로 길면 거의 동일한 것으로 간주
+    # 제목과 내용이 거의 동일한 경우
+    if len(content) <= len(title) * 1.2:
         # 제목에서 언론사명만 제거하고 반환
         clean_title = title
         separators = [" - ", " | ", " |", " -", "…", "…", "..."]
@@ -388,127 +426,81 @@ def remove_title_from_content(title: str, content: str) -> str:
     
     return content
 
- 
-
-def entry_to_record(entry, feed_title: str) -> Dict[str, Any]:
-    title = strip_text(getattr(entry, "title", "") or "")
-    # RSS summary(HTML) 우선 파싱
-    raw_summary = ""
-    if getattr(entry, "content", None):
-        try:
-            raw_summary = entry.content[0].value or ""
-        except Exception:
-            raw_summary = ""
-    if not raw_summary:
-        raw_summary = getattr(entry, "summary", "") or ""
-    summary_text = strip_text(re.sub(r"<[^>]+>", " ", raw_summary))
-
-    link = getattr(entry, "link", "") or ""
-    published = getattr(entry, "published", None) or getattr(entry, "updated", None)
-    published_iso = to_iso8601(published)
-    source = feed_title or ""
-
-    # 본문: 링크가 있으면 페이지를 받아 BeautifulSoup로 추출, 실패 시 summary 사용
-    content = summary_text
-    final_url = link
-    if link:
-        html_text = fetch_html(link)
-        best_text = ""
+def naver_item_to_record(item: Dict[str, Any], query: str) -> Dict[str, Any]:
+    """네이버 뉴스 검색 결과를 레코드로 변환"""
+    title = strip_text(item.get("title", "") or "")
+    description = strip_text(item.get("description", "") or "")
+    link = item.get("link", "") or ""
+    originallink = item.get("originallink", "") or ""
+    pubDate = item.get("pubDate", "")
+    
+    # URL 결정 (원본 링크 우선, 없으면 네이버 링크)
+    final_url = originallink if originallink else link
+    
+    # 본문 추출 시도
+    content = description
+    if final_url and "news.naver.com" not in final_url:
+        html_text = fetch_html(final_url)
         if html_text:
-            extracted1 = extract_article_bs(html_text)
-            if extracted1 and len(extracted1) > len(best_text):
-                best_text = extracted1
-            # canonical 재요청
-            canonical_url = extract_canonical_url(html_text, link)
-            if canonical_url and "news.google." not in canonical_url:
-                html_text2 = fetch_html(canonical_url)
-                if html_text2:
-                    extracted2 = extract_article_bs(html_text2)
-                    if extracted2 and len(extracted2) > len(best_text):
-                        best_text = extracted2
-                        final_url = canonical_url
-            # 내용 채택
-            if best_text and len(best_text) > max(300, len(summary_text)):
-                content = best_text
-        
-        # 제목과 내용이 동일하거나 너무 짧은 경우 추가 처리
-        if content == title or len(content) < len(title) + 50:
-            # 더 나은 내용을 찾기 위한 추가 시도
-            if link and "news.google." in link:
-                # Google News 링크인 경우 원본 링크 추출 시도
-                try:
-                    # Google News URL에서 원본 URL 파라미터 찾기
-                    if "url=" in link:
-                        original_url = link.split("url=")[1].split("&")[0]
-                        if original_url and original_url != link:
-                            original_html = fetch_html(original_url)
-                            if original_html:
-                                original_text = extract_article_bs(original_html)
-                                if original_text and len(original_text) > len(content):
-                                    content = original_text
-                                    final_url = original_url
-                except Exception:
-                    pass
-            
-            # 여전히 제목과 동일하면 summary에서 언론사명 제거하여 내용으로 사용
-            if content == title and summary_text:
-                # 제목에서 언론사명 부분 제거 (마지막 "-" 이후)
-                clean_title = title
-                if " - " in title:
-                    clean_title = title.split(" - ")[0].strip()
+            extracted_text = extract_article_bs(html_text)
+            if extracted_text and len(extracted_text) > len(description):
+                content = extracted_text
                 
-                # summary에서도 언론사명 제거
-                clean_summary = summary_text
-                if " - " in summary_text:
-                    clean_summary = summary_text.split(" - ")[0].strip()
-                
-                # 제목과 summary가 여전히 같으면 더 긴 텍스트 사용
-                if clean_title == clean_summary:
-                    # 제목과 내용이 동일한 경우, 최소한의 내용이라도 제공
-                    content = f"{clean_title}에 대한 상세한 내용입니다."
-                else:
-                    content = clean_summary
-        
-        # 제목이 본문에 포함되어 있는 경우 제거
-        if content and title and len(title) > 10:
-            content = remove_title_from_content(title, content)
-        
-        # 사이트명 보완
-        if not source:
-            try:
-                netloc = urlparse(final_url or link).netloc
-                if netloc:
-                    source = netloc
-            except Exception:
-                pass
-
+                # canonical URL 확인
+                canonical_url = extract_canonical_url(html_text, final_url)
+                if canonical_url and canonical_url != final_url:
+                    # canonical URL에서 본문 재추출 시도
+                    canonical_html = fetch_html(canonical_url)
+                    if canonical_html:
+                        canonical_text = extract_article_bs(canonical_html)
+                        if canonical_text and len(canonical_text) > len(content):
+                            content = canonical_text
+                            final_url = canonical_url
+    
+    # 제목이 본문에 포함되어 있는 경우 제거
+    if content and title and len(title) > 10:
+        content = remove_title_from_content(title, content)
+    
+    # 출처 추출
+    source = ""
+    if originallink:
+        try:
+            netloc = urlparse(originallink).netloc
+            if netloc:
+                source = netloc
+        except Exception:
+            pass
+    
+    # 날짜 파싱 - 한국 시간으로 정형화
+    published_iso = to_iso8601(pubDate)
+    published_korean = format_korean_time(published_iso)
+    
     return {
         "제목": title or "(제목 없음)",
-        "내용": content or summary_text or "(내용 없음)",
+        "내용": content or description or "(내용 없음)",
         "출처": source,
         "url": final_url or link,
-        "작성시각": published_iso,
+        "작성시각": published_korean,
         "언어": LANGUAGE
     }
 
-def entry_title_and_summary(entry) -> str:
-    title = strip_text(getattr(entry, "title", "") or "")
-    raw_summary = ""
-    if getattr(entry, "content", None):
-        try:
-            raw_summary = entry.content[0].value or ""
-        except Exception:
-            raw_summary = ""
-    if not raw_summary:
-        raw_summary = getattr(entry, "summary", "") or ""
-    summary_text = strip_text(re.sub(r"<[^>]+>", " ", raw_summary))
-    return f"{title} {summary_text}"
-
 def sort_desc_by_time(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    return sorted(items, key=lambda x: x.get("작성시각", ""), reverse=True)
+    """한국 시간 형식으로 정렬 (최신순)"""
+    def parse_korean_time(time_str: str) -> datetime:
+        try:
+            # "YYYY-MM-DD HH:MM:SS" 형식을 파싱
+            return datetime.strptime(time_str, "%Y-%m-%d %H:%M:%S")
+        except Exception:
+            # 기존 ISO 형식도 지원
+            try:
+                return datetime.fromisoformat(time_str.replace('Z', '+00:00'))
+            except Exception:
+                return datetime.min
+    
+    return sorted(items, key=lambda x: parse_korean_time(x.get("작성시각", "")), reverse=True)
 
-def ingest_company(company: str, feeds: List[str]) -> int:
-    """고정 FEEDS에서 COMPANY로 필터링하여 저장"""
+def ingest_company(company: str, ceo_name: str = "") -> int:
+    """네이버 뉴스 검색 API로 기업 뉴스 수집"""
     company = (company or "").strip()
     if not company:
         return 0
@@ -517,71 +509,71 @@ def ingest_company(company: str, feeds: List[str]) -> int:
     if company not in store:
         store[company] = {}
 
-    # 단순 문자열 포함으로만 필터링 → 모든 피드에서 후보를 모아 최신순 상위 N개만 저장
-    company_lc = company.lower()
+    # 검색 쿼리 생성
+    search_queries = build_search_queries(company, ceo_name)
+    print(f"[{company}] 검색 쿼리: {search_queries}")
+    
+    if not search_queries:
+        print(f"[ERROR] 검색 쿼리를 생성할 수 없습니다.")
+        return 0
 
     candidates: List[Dict[str, Any]] = []
     seen_urls = set()
-    for feed_url in feeds:
-        print(f"[DEBUG] 피드 확인: {feed_url}")
-        # 피드를 바이트로 받아 파싱하여 한글 인코딩 문제 최소화
-        d = parse_feed_with_requests(feed_url)
-        feed_title = (d.feed.get("title") if d and d.get("feed") else "") or ""
-        entries = d.entries or []
-        print(f"[DEBUG] {feed_title}: {len(entries)}개 항목")
-
-        per_feed_candidates: List[Dict[str, Any]] = []
-        for e in entries:
-            # 1) RSS 제목+요약에 회사명이 있으면 통과
-            early_text = entry_title_and_summary(e).lower()
-            entry_title = getattr(e, "title", "") or ""
-            # 깨진 텍스트는 제외
-            if is_garbled_text(early_text):
-                print(f"[DEBUG] 깨진 텍스트 제외: {entry_title[:50]}...")
+    
+    for query in search_queries:
+        print(f"[DEBUG] 검색 쿼리: {query}")
+        
+        # 네이버 뉴스 검색 API 호출
+        search_result = search_naver_news(query, start=1, display=MAX_PER_SEARCH)
+        if not search_result:
+            print(f"[DEBUG] 검색 결과 없음: {query}")
+            continue
+        
+        items = search_result.get("items", [])
+        total = search_result.get("total", 0)
+        print(f"[DEBUG] {query}: {len(items)}개 항목 (전체 {total}개)")
+        
+        for item in items:
+            # 깨진 텍스트 체크
+            title = item.get("title", "") or ""
+            description = item.get("description", "") or ""
+            if is_garbled_text(title) or is_garbled_text(description):
+                print(f"[DEBUG] 깨진 텍스트 제외: {title[:50]}...")
                 continue
-            early_hit = company_lc in early_text
-
-            # 2) 본문까지 추출 후 재검증
-            rec = entry_to_record(e, feed_title)
+            
+            # 레코드 변환
+            rec = naver_item_to_record(item, query)
+            
             # 최종 결과도 깨진 텍스트 체크
             if is_garbled_text(rec["제목"]) or is_garbled_text(rec["내용"]):
                 print(f"[DEBUG] 최종 깨진 텍스트 제외: {rec['제목'][:50]}...")
                 continue
-            combined_text = f"{rec['제목']} {rec['내용']}".lower()
-            content_hit = company_lc in combined_text
-
-            if not (early_hit or content_hit):
-                print(f"[DEBUG] 키워드 매칭 실패: {entry_title[:50]}...")
-                continue
-
+            
+            # 중복 URL 체크
             url_key = (rec.get("url") or "").strip().lower()
             if url_key and url_key in seen_urls:
-                print(f"[DEBUG] 중복 URL 제외: {entry_title[:50]}...")
+                print(f"[DEBUG] 중복 URL 제외: {rec['제목'][:50]}...")
                 continue
             if url_key:
                 seen_urls.add(url_key)
-
-            per_feed_candidates.append(rec)
+            
+            candidates.append(rec)
             print(f"[DEBUG] 후보 추가: {rec['제목'][:50]}...")
-            time.sleep(0.05)
-
-        # 피드별 최신순 상위 N개만 선별
-        per_feed_candidates.sort(key=lambda x: x.get("작성시각", ""), reverse=True)
-        candidates.extend(per_feed_candidates[:MAX_PER_FEED])
-        print(f"[DEBUG] {feed_title}: {len(per_feed_candidates)}개 후보 선별")
-
-    # 전체 최신순 정렬 (피드별 상한만 적용)
+            time.sleep(0.1)  # API 호출 제한 고려
+    
+    # 전체 최신순 정렬
     candidates.sort(key=lambda x: x.get("작성시각", ""), reverse=True)
-    max_total = MAX_PER_FEED * max(1, len(feeds))
-    selected = candidates[:max_total]
-
+    
+    # 저장
     saved = 0
-    for rec in selected:
+    for rec in candidates:
         day = date_key(rec["작성시각"])
         store[company].setdefault(day, [])
         day_list = store[company][day]
+        
         if rec["url"] and exists_url(day_list, rec["url"]):
             continue
+            
         day_list.append(rec)
         store[company][day] = sort_desc_by_time(day_list)
         saved += 1
@@ -613,7 +605,7 @@ def clean_duplicate_content(store: Dict[str, Dict[str, List[Dict[str, Any]]]]) -
                     if title == content:
                         # 기존 URL에서 본문 재추출 시도
                         url = item.get("url", "")
-                        if url and "news.google." not in url:
+                        if url and "news.naver.com" not in url:
                             try:
                                 html_text = fetch_html(url)
                                 if html_text:
@@ -644,10 +636,19 @@ def clean_duplicate_content(store: Dict[str, Dict[str, List[Dict[str, Any]]]]) -
     
     return cleaned_count
 
- 
-
 if __name__ == "__main__":
     import sys
+    
+    # 네이버 API 인증 정보 확인
+    if not NAVER_CLIENT_ID or not NAVER_CLIENT_SECRET:
+        print("=" * 60)
+        print("네이버 뉴스 검색 API 인증 정보가 설정되지 않았습니다.")
+        print("다음 단계를 따라 설정해주세요:")
+        print("1. https://developers.naver.com/apps/#/list 에서 애플리케이션 등록")
+        print("2. 'Application > 애플리케이션 등록'에서 '뉴스 검색' API 선택")
+        print("3. 발급받은 Client ID와 Client Secret을 코드 상단에 설정")
+        print("=" * 60)
+        sys.exit(1)
     
     # 명령행 인수 처리
     if len(sys.argv) > 1 and sys.argv[1] == "clean":
@@ -659,17 +660,21 @@ if __name__ == "__main__":
         print(f"정리 완료: {cleaned_count}개 항목 개선됨")
         sys.exit(0)
     
-    # COMPANY에 맞는 Google News RSS 피드 생성
-    feeds = build_keyword_feeds(COMPANY)
-    print(f"[{COMPANY}] 생성된 RSS 피드: {len(feeds)}개")
-    for i, feed in enumerate(feeds, 1):
-        print(f"  {i}. {feed}")
+    # 회사명과 대표명 설정
+    target_company = COMPANY
+    target_ceo = CEO_NAME
+    
+    # 명령행에서 회사명과 대표명 지정 가능
+    if len(sys.argv) > 1:
+        target_company = sys.argv[1]
+    if len(sys.argv) > 2:
+        target_ceo = sys.argv[2]
+    
+    print(f"[{target_company}] 네이버 뉴스 검색 시작")
+    if target_ceo:
+        print(f"대표명: {target_ceo}")
     print()
     
-    total = ingest_company(COMPANY, feeds)
-    print(f"[{COMPANY}] 저장 개수: {total}  → 파일: {OUT_PATH}")
-    print()
-    print("사용법:")
-    print("  python rss_crawling.py          # 새 뉴스 크롤링")
-    print("  python rss_crawling.py clean    # 기존 데이터 정리")
+    total = ingest_company(target_company, target_ceo)
+    print(f"[{target_company}] 저장 개수: {total}  → 파일: {OUT_PATH}")
 

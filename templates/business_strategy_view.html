@@ -794,7 +794,10 @@
             let html = ``;
             
             // prompt_type: 4 (재무 분석)의 경우 raw GPT 응답만 표시
-            if (promptType === 4 && data.raw_gpt_response) {
+            if (promptType === 4 && (data.raw_gpt_response || data.raw_response)) {
+                // raw_gpt_response 또는 raw_response 중 하나라도 있으면 표시
+                const rawContent = data.raw_gpt_response || data.raw_response;
+                
                 // 마크다운을 HTML로 변환하는 개선된 함수
                 const markdownToHtml = (markdown) => {
                     return markdown
@@ -824,7 +827,7 @@
                         .replace(/<\/ul>\n<ul>/g, '');
                 };
 
-                const formattedHtml = markdownToHtml(data.raw_gpt_response);
+                const formattedHtml = markdownToHtml(rawContent);
                 
                 html = `
                     <h4>🤖 ${headerTitle}</h4>
